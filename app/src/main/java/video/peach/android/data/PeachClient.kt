@@ -57,6 +57,7 @@ class PeachClient(val profile: ServerProfile, secrets: SessionStorage) {
     private val cookies = SessionCookies(profile.id, base, secrets)
     val http: OkHttpClient
     val readHttp: OkHttpClient
+    val mediaHttp: OkHttpClient
     private val transport: PeachTransport
     private val reads: PeachTransport
     init {
@@ -85,7 +86,18 @@ class PeachClient(val profile: ServerProfile, secrets: SessionStorage) {
             builder.sslSocketFactory(ssl.socketFactory, manager)
         }
         http = builder.build()
-        readHttp = http.newBuilder().connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES)).retryOnConnectionFailure(true).build()
+        readHttp = http.newBuilder()
+            .dispatcher(Dispatcher().apply { maxRequests = 64; maxRequestsPerHost = 12 })
+            .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
+            .retryOnConnectionFailure(true)
+            .build()
+        mediaHttp = readHttp.newBuilder()
+            .dispatcher(Dispatcher().apply { maxRequests = 64; maxRequestsPerHost = 16 })
+            .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
         transport = Retrofit.Builder().baseUrl(base).client(http).build().create(PeachTransport::class.java)
         reads = Retrofit.Builder().baseUrl(base).client(readHttp).build().create(PeachTransport::class.java)
     }
@@ -113,10 +125,18 @@ class PeachClient(val profile: ServerProfile, secrets: SessionStorage) {
     }
     suspend fun importHistory(name: String, bytes: ByteArray): JSONObject = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(resolve("/api/taste/import")).post(bytes.toRequestBody("application/octet-stream".toMediaType())).header("X-Peach-Filename", java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")).build()
-        http.newCall(request).execute().use { response -> decodeText(response.code, response.body?.string().orEmpty()) }
+        val (code, bodyText) = http.newCall(request).execute().use { response -> response.code to response.body?.string().orEmpty() }
+        withContext(Dispatchers.Default) { decodeText(code, bodyText) }
     }
     fun logout() { cookies.clear() }
-    private fun decode(response: retrofit2.Response<ResponseBody>): JSONObject = decodeText(response.code(), (response.body() ?: response.errorBody())?.string().orEmpty())
+    private suspend fun decode(response: retrofit2.Response<ResponseBody>): JSONObject {
+        val rawText = withContext(Dispatchers.IO) {
+            (response.body() ?: response.errorBody())?.string().orEmpty()
+        }
+        return withContext(Dispatchers.Default) {
+            decodeText(response.code(), rawText)
+        }
+    }
     companion object {
         fun normalizeAddress(raw: String): String {
             require(raw.trim().startsWith("http://") || raw.trim().startsWith("https://")) { "请输入以 http:// 或 https:// 开头的 Peach 地址" }

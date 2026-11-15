@@ -3,13 +3,15 @@ package video.peach.android
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import video.peach.android.data.*
 import java.util.UUID
@@ -26,6 +28,15 @@ data class ScreenState(
 )
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
+    companion object {
+        val POLLING_PAGES = setOf(
+            "/api/tasks", "/api/downloads", "/api/follow/check", "/api/library-processing",
+            "/api/thumbnail-jobs", "/api/scraping/cover", "/api/follow/resolve", "/api/links/prune",
+            "/api/taste/refresh", "/api/resource-sync/apply", "/api/media-repair", "/api/organize",
+            "/api/media-processing"
+        )
+    }
+    private data class RefreshComputation(val merged: JSONObject, val next: Int?, val count: Int, val cacheJson: String?)
     private val app = application as PeachApplication
     val registry = ProtocolRegistry(app)
     private val mutable = MutableStateFlow(ScreenState())
@@ -91,7 +102,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun logout() {
         if (mutable.value.writing) { error("正在提交服务器操作，请完成后退出登录"); return }
+        val profileId = mutable.value.connected?.id
         client?.logout(); disconnect()
+        if (profileId != null) {
+            viewModelScope.launch { app.database.dao().clear(profileId) }
+        }
     }
     fun select(key: String) {
         val section = (AppNavigation.primary + AppNavigation.extras).firstOrNull { it.key == key } ?: AppNavigation.primary.first()
@@ -116,7 +131,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         mutable.value = previous.copy(canGoBack = history.isNotEmpty(), listGeneration = current.listGeneration + 1,
             theme = current.theme, boost = current.boost, fixedSpeed = current.fixedSpeed, writing = current.writing)
         if (previous.payload == null) refresh()
-        else if (previous.page == "/api/tasks") client?.let { startPolling(it, previous.page, previous.query) }
+        else if (previous.page in POLLING_PAGES) client?.let { startPolling(it, previous.page, previous.query) }
     }
     fun loadNext() {
         val current = mutable.value
@@ -143,19 +158,33 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     query + ("job_id" to id)
                 } else requestQuery
                 val incoming = api.get(page, resolvedQuery)
-                val payload = incoming
-                if (page in listOf("/api/parts", "/api/editions") && payload.has("error")) {
-                    payload.remove("error")
-                    payload.put("message", if (page.endsWith("parts")) "当前作品没有其他分卷" else "当前作品没有其他版本")
-                }
                 if (client !== api || mutable.value.page != page) return@launch
                 val offset = resolvedQuery["offset"]?.toIntOrNull() ?: 0
                 val limit = resolvedQuery["limit"]?.toIntOrNull() ?: 60
-                val next = CatalogPaging.next(incoming, offset, limit)
-                val merged = if (append && previous != null) CatalogPaging.append(previous, incoming) else incoming
-                mutable.update { it.copy(payload = merged, busy = false, loadedCount = offset + CatalogPaging.count(incoming), nextOffset = next) }
-                if (!append) app.database.dao().cache(CacheRecord(api.profile.id, page + mutable.value.query.toSortedMap(), merged.toString()))
-                if (page in listOf("/api/tasks", "/api/downloads", "/api/follow/check", "/api/library-processing", "/api/thumbnail-jobs", "/api/scraping/cover", "/api/follow/resolve", "/api/links/prune", "/api/taste/refresh", "/api/resource-sync/apply", "/api/media-repair", "/api/organize", "/api/media-processing")) startPolling(api, page, query)
+                val computed = withContext(Dispatchers.Default) {
+                    val normalized = if (page in listOf("/api/parts", "/api/editions") && incoming.has("error")) {
+                        JSONObject().apply {
+                            val keys = incoming.keys()
+                            while (keys.hasNext()) {
+                                val k = keys.next()
+                                if (k != "error") put(k, incoming.get(k))
+                            }
+                            put("message", if (page.endsWith("parts")) "当前作品没有其他分卷" else "当前作品没有其他版本")
+                        }
+                    } else incoming
+                    val nextOffset = CatalogPaging.next(normalized, offset, limit)
+                    val combined = if (append && previous != null) CatalogPaging.append(previous, normalized) else normalized
+                    val count = CatalogPaging.count(normalized)
+                    val cacheJson = if (!append) combined.toString() else null
+                    RefreshComputation(combined, nextOffset, count, cacheJson)
+                }
+                if (client !== api || mutable.value.page != page) return@launch
+                mutable.update { it.copy(payload = computed.merged, busy = false, loadedCount = offset + computed.count, nextOffset = computed.next) }
+                if (computed.cacheJson != null) {
+                    app.database.dao().cache(CacheRecord(api.profile.id, page + mutable.value.query.toSortedMap(), computed.cacheJson))
+                    app.database.dao().pruneCache(api.profile.id, 100)
+                }
+                if (page in POLLING_PAGES) startPolling(api, page, query)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 if (client !== api || mutable.value.page != page) return@launch
@@ -165,8 +194,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val cache = app.database.dao().cache(api.profile.id, page + mutable.value.query.toSortedMap())
                 val isAuth = error is PeachError && error.status in listOf(401, 403)
-                val cached = if (isAuth) null else cache?.let { JSONObject(it.payload) }
-                mutable.update { it.copy(busy = false, payload = cached, loadedCount = cached?.let(CatalogPaging::count) ?: 0, nextOffset = cached?.let { data -> CatalogPaging.next(data, 0, requestQuery["limit"]?.toIntOrNull() ?: 60) }, stale = cached != null, error = error.localizedMessage ?: "加载失败") }
+                val cached = if (isAuth || cache == null) null else withContext(Dispatchers.Default) { runCatching { JSONObject(cache.payload) }.getOrNull() }
+                val limit = requestQuery["limit"]?.toIntOrNull() ?: 60
+                val (cachedCount, cachedNext) = if (cached != null) {
+                    withContext(Dispatchers.Default) { CatalogPaging.count(cached) to CatalogPaging.next(cached, 0, limit) }
+                } else 0 to null
+                mutable.update { it.copy(busy = false, payload = cached, loadedCount = cachedCount, nextOffset = cachedNext, stale = cached != null, error = error.localizedMessage ?: "加载失败") }
             }
         }
     }

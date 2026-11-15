@@ -20,10 +20,10 @@ import video.peach.android.ui.LocalPeachImages
 private class SpriteFrame(private val index: Int, private val columns: Int, private val rows: Int) : Transformation {
     override val cacheKey = "peach-timeline:$index:$columns:$rows"
     override suspend fun transform(input: Bitmap, size: Size): Bitmap {
-        val width = (input.width / columns).coerceAtLeast(1)
-        val height = (input.height / rows).coerceAtLeast(1)
-        val x = (index % columns * width).coerceAtMost(input.width - width)
-        val y = (index / columns * height).coerceAtMost(input.height - height)
+        val width = (input.width / columns).coerceIn(1, input.width.coerceAtLeast(1))
+        val height = (input.height / rows).coerceIn(1, input.height.coerceAtLeast(1))
+        val x = (index % columns * width).coerceIn(0, (input.width - width).coerceAtLeast(0))
+        val y = (index / columns * height).coerceIn(0, (input.height - height).coerceAtLeast(0))
         return Bitmap.createBitmap(input, x, y, width, height)
     }
 }
@@ -39,9 +39,14 @@ private class SpriteFrame(private val index: Int, private val columns: Int, priv
         else (position.toDouble() / duration.coerceAtLeast(1) * 8).toInt().coerceIn(0, 8)
     val path = if (valid) "/timeline?id=${item.text("id")}&s=${frame / perSheet}" else "/thumb?id=${item.text("id") }"
     val context = LocalContext.current
-    val request = remember(path, frame, client) {
-        ImageRequest.Builder(context).data(client.resolve(path)).size(Size.ORIGINAL).apply {
-            if (valid) transformations(SpriteFrame(frame % perSheet, columns, rows))
+    val request = remember(path, if (valid) frame else 0, valid, client) {
+        ImageRequest.Builder(context).data(client.resolve(path)).apply {
+            if (valid) {
+                size(Size.ORIGINAL)
+                transformations(SpriteFrame(frame % perSheet, columns, rows))
+            } else {
+                size(320, 180)
+            }
         }.build()
     }
     AsyncImage(request, if (valid) "时间轴预览" else "封面预览", imageLoader = loader, modifier = Modifier.width(160.dp).height(90.dp), contentScale = ContentScale.Fit)

@@ -40,12 +40,15 @@ import org.json.JSONObject
 class MainActivity : ComponentActivity() {
     private val app: AppViewModel by viewModels()
     private val playback: PlaybackViewModel by viewModels()
+    private var currentPlayerBounds: android.graphics.Rect? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             val state by app.state.collectAsStateWithLifecycle()
             val playing by playback.state.collectAsStateWithLifecycle()
+            var playerBounds by remember { mutableStateOf<android.graphics.Rect?>(null) }
+            currentPlayerBounds = playerBounds
             val images = remember(state.connected?.id) {
                 coil.ImageLoader.Builder(this)
                     .apply { app.client?.let { okHttpClient(it.readHttp) } }
@@ -57,9 +60,14 @@ class MainActivity : ComponentActivity() {
             DisposableEffect(images) { onDispose { images.shutdown() } }
             CompositionLocalProvider(LocalPeachImages provides images) { PeachTheme(state.theme) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    PeachApp(app, state, playback, playing, ::enterPip)
+                    PeachApp(app, state, playback, playing, ::enterPip) { playerBounds = it }
                 }
             } }
+            LaunchedEffect(playing.item != null, playing.playing, playing.videoWidth, playing.videoHeight, playerBounds) {
+                if (packageManager.hasSystemFeature("android.software.picture_in_picture")) {
+                    runCatching { setPictureInPictureParams(buildPipParams(playing, playerBounds)) }
+                }
+            }
             LaunchedEffect(playing.full) {
                 requestedOrientation = if (playing.full) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
@@ -77,12 +85,36 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(playing.item == null) { if (playing.item == null) window.attributes = window.attributes.apply { screenBrightness = -1f } }
         }
     }
+    private fun buildPipParams(playing: PlayingState, sourceRect: android.graphics.Rect?): PictureInPictureParams {
+        val w = playing.videoWidth.coerceAtLeast(1)
+        val h = playing.videoHeight.coerceAtLeast(1)
+        val ratio = w.toFloat() / h.toFloat()
+        val clampedRatio = when {
+            ratio < 0.42f -> Rational(100, 239)
+            ratio > 2.38f -> Rational(239, 100)
+            else -> Rational(w, h)
+        }
+        val builder = PictureInPictureParams.Builder().setAspectRatio(clampedRatio)
+        if (sourceRect != null && !sourceRect.isEmpty) {
+            builder.setSourceRectHint(sourceRect)
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(playing.item != null && playing.playing)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
     internal fun enterPip() {
         if (playback.player == null || !packageManager.hasSystemFeature("android.software.picture_in_picture")) return
         playback.pip(true)
-        if (!enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())) playback.pip(false)
+        if (!enterPictureInPictureMode(buildPipParams(playback.state.value, currentPlayerBounds))) playback.pip(false)
     }
-    override fun onUserLeaveHint() { super.onUserLeaveHint(); if (playback.state.value.playing) enterPip() }
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S && playback.state.value.playing) {
+            enterPip()
+        }
+    }
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) { super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig); playback.pip(isInPictureInPictureMode) }
     override fun onPause() { playback.releaseGesture(); super.onPause() }
     override fun onStart() { super.onStart(); app.foreground() }
@@ -93,7 +125,7 @@ private data class Destination(val key: String, val title: String, val icon: and
 private val destinations = listOf(Destination("home", "首页", Icons.Rounded.VideoLibrary), Destination("follow", "关注", Icons.Rounded.Subscriptions), Destination("jav", "JAV", Icons.Rounded.Movie), Destination("manage", "管理", Icons.Rounded.Dashboard))
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun PeachApp(vm: AppViewModel, state: ScreenState, playback: PlaybackViewModel, playing: PlayingState, onPip: () -> Unit) {
+@Composable fun PeachApp(vm: AppViewModel, state: ScreenState, playback: PlaybackViewModel, playing: PlayingState, onPip: () -> Unit, onPlayerBounds: (android.graphics.Rect) -> Unit = {}) {
     var connection by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
     var features by remember { mutableStateOf(false) }
@@ -121,7 +153,7 @@ private val destinations = listOf(Destination("home", "首页", Icons.Rounded.Vi
     LaunchedEffect(state.connected?.id) { if (playing.item != null) playback.close() }
     LaunchedEffect(state.notice) { state.notice?.let { snackbar.showSnackbar(it); vm.dismissNotice() } }
     if (!state.ready) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }; return }
-    if (playing.item != null && (playing.full || playing.pip)) { PlayerPanel(playback, playing, Modifier.fillMaxSize(), onPip, start); return }
+    if (playing.item != null && (playing.full || playing.pip)) { PlayerPanel(playback, playing, Modifier.fillMaxSize(), onPip, start, onPlayerBounds); return }
     if (state.connected == null) { ConnectionScreen(vm, state); return }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
@@ -130,11 +162,13 @@ private val destinations = listOf(Destination("home", "首页", Icons.Rounded.Vi
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Peach", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.width(6.dp))
+                    val securitySuffix = if (state.connected.url.startsWith("http://")) " · 未加密" else ""
                     Text(
-                        "· " + state.connected.name,
+                        "· " + state.connected.name + securitySuffix,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
+                        color = if (securitySuffix.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                 }
             }, navigationIcon = {
@@ -159,7 +193,7 @@ private val destinations = listOf(Destination("home", "首页", Icons.Rounded.Vi
                 }
                 Column(Modifier.weight(if (wide && state.item != null) 1.1f else 1f)) {
                     if (playing.item != null && !playing.mini) {
-                        PlayerPanel(playback, playing, Modifier.fillMaxWidth().aspectRatio(16f / 9f), onPip, start)
+                        PlayerPanel(playback, playing, Modifier.fillMaxWidth().aspectRatio(16f / 9f), onPip, start, onPlayerBounds)
                         playing.error?.let { Notice(it, true) }
                     }
                     if (state.item != null) DetailScreen(vm, state, playback, start)
@@ -169,7 +203,7 @@ private val destinations = listOf(Destination("home", "首页", Icons.Rounded.Vi
         }
         if (playing.item != null && playing.mini) Column(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = if (wide) 16.dp else 96.dp).width(276.dp).background(MaterialTheme.colorScheme.surface)) {
             Row(verticalAlignment = Alignment.CenterVertically) { Text("正在播放", Modifier.weight(1f).padding(start = 12.dp), style = MaterialTheme.typography.labelMedium); IconButton(onClick = { playback.mini(false) }) { Icon(Icons.Rounded.OpenInFull, "展开播放器") }; IconButton(onClick = playback::close) { Icon(Icons.Rounded.Close, "关闭小窗") } }
-            PlayerPanel(playback, playing, Modifier.fillMaxWidth().aspectRatio(16f / 9f), onPip, start)
+            PlayerPanel(playback, playing, Modifier.fillMaxWidth().aspectRatio(16f / 9f), onPip, start, onPlayerBounds)
         }
     }
     if (connection) ModalBottomSheet(onDismissRequest = { connection = false }) { ConnectionScreen(vm, state, { connection = false }) }

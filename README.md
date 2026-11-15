@@ -21,16 +21,16 @@
 
 ```sh
 ./gradlew :app:assembleRelease :app:assembleDebug
-./gradlew :app:testDebugUnitTest :app:lintDebug
+./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:lintDebug
 python3 tools/package_apk.py
 ```
 
-打包完成后，APK 产物位于 `dist/` 目录：
-- `Peach-Android-<version>.apk`：生产 Release 版本（已签名，体积更小，运行性能最优）。
+打包完成后，APK 产物仅生成在本地 `dist/` 目录（已加入 `.gitignore`，不再提交到 Git 历史）：
+- `Peach-Android-<version>.apk`：生产 Release 版本（已启用 R8 代码与资源混淆压缩，已签名，体积更小，运行性能最优）。
 - `Peach-Android-<version>-debug.apk`：调试 Debug 版本。
 
 ### 签名配置说明
-- **默认回退机制**：若未配置独立的 Release 签名密钥，Gradle 会自动采用内置有效证书进行签名，编译出的 Release APK 保证可直接在 Android 手机上安装与使用。
+- **默认回退机制**：未设置正式签名密钥时，本地 Debug/测试 Release 构建会自动回退到内置签名证书，编译出的 Release APK 可直接在 Android 手机上安装与使用；若显式指定了无效的 `KEYSTORE_PATH`、缺少密码，或设置了 `REQUIRE_RELEASE_SIGNING=true` 而未配置密钥库，构建将直接失败以防止误发不安全产物。
 - **生产发布签名（可选）**：如需使用正式私钥签名，可在 GitHub 仓库设置以下 Secrets（或配置同名环境变量）：
   - `KEYSTORE_BASE64`：`.keystore` / `.jks` 文件的 Base64 编码字符串
   - `KEYSTORE_PASSWORD`：密钥库密码

@@ -24,6 +24,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -78,6 +80,7 @@ class PlaybackGestureView(context: Context) : View(context) {
         }
     }).apply { setIsLongpressEnabled(false) }
     init { isClickable = true; contentDescription = "视频画面，激活显示或隐藏控制栏" }
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val vm = controller ?: return false
         if (vm.state.value.locked) return false
@@ -136,16 +139,38 @@ class PlaybackGestureView(context: Context) : View(context) {
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable fun PlayerPanel(vm: PlaybackViewModel, state: PlayingState, modifier: Modifier = Modifier, onPip: () -> Unit, onSwitch: (JSONObject) -> Unit) {
+@Composable fun PlayerPanel(vm: PlaybackViewModel, state: PlayingState, modifier: Modifier = Modifier, onPip: () -> Unit, onSwitch: (JSONObject) -> Unit, onBoundsChanged: ((android.graphics.Rect) -> Unit)? = null) {
     val context = LocalContext.current
     val accessibility = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as android.view.accessibility.AccessibilityManager
     var settings by remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf("") }
     var slider by remember { mutableStateOf<Float?>(null) }
+    var previewPosition by remember { mutableStateOf<Long?>(null) }
+    var interactionTick by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf<String?>(null) }
     val importScope = rememberCoroutineScope()
-    LaunchedEffect(state.playing, state.controls, state.locked, state.item) {
-        if (state.playing && state.controls && !state.locked && !accessibility.isTouchExplorationEnabled) { delay(3500); vm.hideControls() }
+    LaunchedEffect(slider) {
+        val current = slider
+        if (current == null) {
+            previewPosition = null
+        } else {
+            val target = current.toLong()
+            if (previewPosition == null) {
+                previewPosition = target
+            } else {
+                delay(80)
+                previewPosition = target
+            }
+        }
+    }
+    LaunchedEffect(state.controls) {
+        if (!state.controls) slider = null
+    }
+    LaunchedEffect(state.playing, state.controls, state.locked, state.item, slider == null, interactionTick) {
+        if (state.playing && state.controls && !state.locked && slider == null && !accessibility.isTouchExplorationEnabled) {
+            delay(3500)
+            vm.hideControls()
+        }
     }
     val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let {
@@ -156,7 +181,15 @@ class PlaybackGestureView(context: Context) : View(context) {
             }
         }
     }
-    Box(modifier.background(Color.Black)) {
+    val rootModifier = if (onBoundsChanged != null) {
+        modifier.background(Color.Black).onGloballyPositioned { coords ->
+            val b = coords.boundsInWindow()
+            onBoundsChanged(android.graphics.Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt()))
+        }
+    } else {
+        modifier.background(Color.Black)
+    }
+    Box(rootModifier) {
         AndroidView(factory = { activityContext -> PlayerView(activityContext).apply { useController = false; keepScreenOn = true; player = vm.player; resizeMode = state.resizeMode } }, update = { view ->
             view.player = vm.player
             view.resizeMode = state.resizeMode
@@ -174,7 +207,7 @@ class PlaybackGestureView(context: Context) : View(context) {
         }, modifier = Modifier.fillMaxSize())
         if (!state.pip) AndroidView(factory = { ctx -> PlaybackGestureView(ctx).apply { controller = vm; onHint = { hint = it } } }, update = { it.controller = vm }, modifier = Modifier.fillMaxSize())
         if (state.loading) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
-        if (slider != null) Box(Modifier.align(Alignment.TopCenter).padding(top = 45.dp)) { TimelinePreview(vm.currentClient(), state.item, state.timeline, slider!!.toLong(), state.duration) }
+        previewPosition?.let { pos -> Box(Modifier.align(Alignment.TopCenter).padding(top = 45.dp)) { TimelinePreview(vm.currentClient(), state.item, state.timeline, pos, state.duration) } }
         val badge = if (state.boost) "${state.boostSpeed}× 临时倍速" else hint
         if (badge.isNotEmpty()) Surface(color = Color.Black.copy(alpha = .7f), shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), modifier = Modifier.align(Alignment.Center)) { Text(badge, Modifier.padding(16.dp), color = Color.White) }
         if (state.locked && !state.pip) IconButton(onClick = vm::lock, modifier = Modifier.align(Alignment.CenterStart).padding(12.dp).background(Color.Black.copy(alpha = .5f))) { Icon(Icons.Rounded.Lock, "解锁播放器", tint = Color.White) }
@@ -188,14 +221,25 @@ class PlaybackGestureView(context: Context) : View(context) {
                 }
                 Spacer(Modifier.weight(1f))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { vm.seek(state.position - 10000) }) { Icon(Icons.Rounded.Replay10, "快退 10 秒", tint = Color.White) }
+                    IconButton(onClick = { interactionTick++; vm.seek(state.position - 10000) }) { Icon(Icons.Rounded.Replay10, "快退 10 秒", tint = Color.White) }
                     IconButton(onClick = vm::toggle, Modifier.size(56.dp)) { Icon(if (state.playing) Icons.Rounded.PauseCircle else Icons.Rounded.PlayCircle, if (state.playing) "暂停" else "继续播放", Modifier.size(44.dp), tint = Color.White) }
-                    IconButton(onClick = { vm.seek(state.position + 10000) }) { Icon(Icons.Rounded.Forward10, "快进 10 秒", tint = Color.White) }
+                    IconButton(onClick = { interactionTick++; vm.seek(state.position + 10000) }) { Icon(Icons.Rounded.Forward10, "快进 10 秒", tint = Color.White) }
                 }
                 Spacer(Modifier.weight(1f))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(clock((slider?.toLong() ?: state.position)), color = Color.White, style = MaterialTheme.typography.labelSmall)
-                    Slider(value = slider ?: state.position.toFloat().coerceAtMost(state.duration.toFloat().coerceAtLeast(1f)), onValueChange = { slider = it }, onValueChangeFinished = { slider?.let { vm.seek(it.toLong()) }; slider = null }, valueRange = 0f..state.duration.toFloat().coerceAtLeast(1f), modifier = Modifier.weight(1f).padding(horizontal = 8.dp), colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = .3f)))
+                    Slider(
+                        value = slider ?: state.position.toFloat().coerceAtMost(state.duration.toFloat().coerceAtLeast(1f)),
+                        onValueChange = { slider = it },
+                        onValueChangeFinished = {
+                            interactionTick++
+                            slider?.let { vm.seek(it.toLong()) }
+                            slider = null
+                        },
+                        valueRange = 0f..state.duration.toFloat().coerceAtLeast(1f),
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = .3f))
+                    )
                     Text(clock(state.duration), color = Color.White, style = MaterialTheme.typography.labelSmall)
                 }
                 if (!state.mini) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -281,11 +325,11 @@ class PlaybackGestureView(context: Context) : View(context) {
         Column(Modifier.fillMaxWidth().heightIn(max = 600.dp).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("选择字幕", style = MaterialTheme.typography.titleLarge)
             TextButton(onClick = { vm.chooseSubtitle(null); onClose() }) { Text("关闭字幕") }
-            state.subtitles.forEach { row -> TextButton(onClick = { if (row.optBoolean("playable")) { vm.chooseSubtitle(row.getString("src"), row.text("label", "name")); onClose() } }, enabled = row.optBoolean("playable")) { Text(row.text("label", "name") + row.text("note").let { if (it.isBlank()) "" else " · $it" }) } }
+            state.subtitles.forEach { row -> TextButton(onClick = { if (row.optBoolean("playable")) { vm.chooseSubtitle(row.getString("src"), row.text("label", "name"), row.text("format", "ext", "name")); onClose() } }, enabled = row.optBoolean("playable")) { Text(row.text("label", "name") + row.text("note").let { if (it.isBlank()) "" else " · $it" }) } }
             OutlinedTextField(query, { query = it }, label = { Text("在线字幕 · 番号或标题") }, modifier = Modifier.fillMaxWidth())
             Button(onClick = { loading = true; error = null; scope.launch { runCatching { vm.searchSubtitles(query) }.onSuccess { result -> results = (result.optJSONArray("items") ?: result.optJSONArray("results"))?.objects().orEmpty() }.onFailure { error = it.localizedMessage }; loading = false } }, enabled = !loading) { Text(if (loading) "正在搜索…" else "搜索简繁中文字幕") }
             results.forEach { row -> TextButton(onClick = { scope.launch { runCatching { vm.subtitleFiles(row.text("id")) }.onSuccess { result -> files = row.text("id") to (result.optJSONArray("files") ?: result.optJSONArray("items"))?.objects().orEmpty() }.onFailure { error = it.localizedMessage } } }) { Text(row.text("title", "name")) } }
-            files?.let { (id, rows) -> rows.forEachIndexed { index, row -> TextButton(onClick = { vm.chooseSubtitle("/api/subtitles/subtitlecat/$id/${row.optInt("index", index)}", row.text("label", "name", "language")); onClose() }) { Text(row.text("label", "name", "language")) } } }
+            files?.let { (id, rows) -> rows.forEachIndexed { index, row -> TextButton(onClick = { vm.chooseSubtitle("/api/subtitles/subtitlecat/$id/${row.optInt("index", index)}", row.text("label", "name", "language"), row.text("format", "ext", "name", "label")); onClose() }) { Text(row.text("label", "name", "language")) } } }
             if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error)
             Spacer(Modifier.height(20.dp))
         }

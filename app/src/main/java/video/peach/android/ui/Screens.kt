@@ -1,13 +1,13 @@
 package video.peach.android.ui
 
 import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -111,15 +113,49 @@ import video.peach.android.player.PlaybackViewModel
     val actions = vm.registry.actions(state.page)
 
     val rows = remember(payload) { primaryRows(payload, state.page) }
-    val isCatalog = state.page in listOf("/api/items", "/api/related", "/api/tops", "/api/parts", "/api/editions", "/api/jav/discoveries", "/api/follow", "/api/feeds/discoveries")
+    val isCatalog = state.page in listOf(
+        "/api/items", "/api/related", "/api/tops", "/api/parts", "/api/editions",
+        "/api/jav/discoveries", "/api/follow", "/api/feeds/discoveries",
+        "/api/playlist", "/api/wants", "/api/duplicates", "/api/quality-goals"
+    )
     val isIndex = state.page in listOf("/api/index", "/api/follow/authors")
     val isScrollable = (isCatalog || isIndex) && rows.isNotEmpty()
+    val supportsBatch = state.page in setOf(
+        "/api/items", "/api/tops", "/api/related", "/api/parts", "/api/editions",
+        "/api/wants", "/api/duplicates", "/api/quality-goals", "/api/playlist"
+    )
+    val batchCandidateIds = remember(rows, supportsBatch) {
+        if (!supportsBatch) emptyMap()
+        else buildMap {
+            rows.forEach { row ->
+                row.idOrNull()?.let { id -> put(id.toString(), id) }
+            }
+        }
+    }
+    var batchMode by remember(state.page, state.section, state.query) { mutableStateOf(false) }
+    var selectedIds by remember(state.page, state.section, state.query) { mutableStateOf<Map<String, Any>>(emptyMap()) }
+    var addPlaylistIds by remember { mutableStateOf<List<Any>?>(null) }
+    var batchDisposeConfirm by remember { mutableStateOf(false) }
+
+    fun runBatch(operation: String) {
+        val ids = selectedIds.values.toList()
+        val batchEndpoint = vm.registry.post("/api/batch") ?: return
+        if (ids.isEmpty()) return
+        vm.send(
+            batchEndpoint,
+            JSONObject().put("ids", JSONArray(ids)).put("operation", operation)
+        ) {
+            batchMode = false
+            selectedIds = emptyMap()
+            vm.refresh()
+        }
+    }
 
     val density = LocalDensity.current
     var headerHeightPx by remember { mutableFloatStateOf(with(density) { 72.dp.toPx() }) }
     var headerOffsetPx by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(state.page, state.section) {
+    LaunchedEffect(state.page, state.section, state.query, state.error != null) {
         headerOffsetPx = 0f
     }
 
@@ -152,7 +188,25 @@ import video.peach.android.player.PlaybackViewModel
             search = search,
             onSearchChange = { search = it },
             onFilterClick = { filter = true },
-            onActionClick = { chosen = it }
+            onActionClick = { chosen = it },
+            supportsBatch = supportsBatch && batchCandidateIds.isNotEmpty(),
+            batchMode = batchMode,
+            selectedCount = selectedIds.size,
+            allSelected = batchCandidateIds.isNotEmpty() && selectedIds.size == batchCandidateIds.size,
+            onToggleBatch = {
+                batchMode = !batchMode
+                selectedIds = emptyMap()
+            },
+            onSelectAllToggle = {
+                selectedIds = if (selectedIds.size == batchCandidateIds.size) emptyMap() else batchCandidateIds
+            },
+            onBatchAction = { op ->
+                when (op) {
+                    "dispose" -> batchDisposeConfirm = true
+                    "playlist" -> addPlaylistIds = selectedIds.values.toList()
+                    else -> runBatch(op)
+                }
+            }
         )
     }
 
@@ -166,6 +220,18 @@ import video.peach.android.player.PlaybackViewModel
             headerContent()
             TasksContent(payload, vm, Modifier.weight(1f))
         }
+    } else if (payload != null && state.page == "/api/playlists") {
+        Column(Modifier.fillMaxSize()) {
+            headerContent()
+            PlaylistsContent(payload, vm, Modifier.weight(1f))
+        }
+    } else if (payload != null && state.page == "/api/downloads") {
+        Column(Modifier.fillMaxSize()) {
+            headerContent()
+            DownloadsContent(payload, vm, Modifier.weight(1f)) {
+                vm.registry.post("/api/downloads")?.let { chosen = it to null }
+            }
+        }
     } else if (payload != null && state.page == "/api/follow" && state.query["summary"] == "1") {
         Column(Modifier.fillMaxSize()) {
             headerContent()
@@ -178,6 +244,9 @@ import video.peach.android.player.PlaybackViewModel
                 .nestedScroll(nestedScrollConnection)
         ) {
             val grid = rememberLazyStaggeredGridState()
+            LaunchedEffect(grid.canScrollForward, grid.canScrollBackward) {
+                if (!grid.canScrollForward && !grid.canScrollBackward) headerOffsetPx = 0f
+            }
             val nearEnd by remember(grid, rows.size) { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1) >= rows.size - 8 } }
             LaunchedEffect(nearEnd, state.nextOffset, state.busy, state.moreError, state.stale) {
                 if (nearEnd && !state.busy && state.moreError == null && !state.stale) vm.loadNext()
@@ -201,13 +270,27 @@ import video.peach.android.player.PlaybackViewModel
                     contentType = { if (isIndex) "index_card" else "media_card" }
                 ) { row ->
                     if (isIndex) IndexCard(row, if (state.page == "/api/follow/authors") "creators" else state.query["kind"].orEmpty(), vm)
-                    else MediaCard(row, vm.client, onLongClick = { selectedRecord = row }, onClick = {
-                        when {
-                            state.page == "/api/follow" || row.optBoolean("_follow") -> selectedRecord = row.apply { put("_follow", true) }
-                            row.has("location") && row.has("id") -> vm.openItem(row)
-                            else -> selectedRecord = row
-                        }
-                    })
+                    else {
+                        val rowId = row.idOrNull()
+                        val selectedFlag = if (batchMode && rowId != null) selectedIds.containsKey(rowId.toString()) else null
+                        MediaCard(
+                            item = row,
+                            client = vm.client,
+                            selected = selectedFlag,
+                            onLongClick = { selectedRecord = row },
+                            onClick = {
+                                when {
+                                    batchMode && rowId != null -> {
+                                        val key = rowId.toString()
+                                        selectedIds = if (key in selectedIds) selectedIds - key else selectedIds + (key to rowId)
+                                    }
+                                    state.page == "/api/follow" || row.optBoolean("_follow") -> selectedRecord = JSONObject(row.toString()).put("_follow", true)
+                                    row.has("location") && row.has("id") -> vm.openItem(row)
+                                    else -> selectedRecord = row
+                                }
+                            }
+                        )
+                    }
                 }
                 item(span = StaggeredGridItemSpan.FullLine, key = "catalog_paging_footer", contentType = "paging_footer") {
                     PagingFooter(state, vm)
@@ -217,7 +300,12 @@ import video.peach.android.player.PlaybackViewModel
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onSizeChanged { if (it.height > 0) headerHeightPx = it.height.toFloat() }
+                    .onSizeChanged {
+                        if (it.height > 0) {
+                            headerHeightPx = it.height.toFloat()
+                            headerOffsetPx = headerOffsetPx.coerceIn(-headerHeightPx, 0f)
+                        }
+                    }
                     .graphicsLayer { translationY = headerOffsetPx },
                 color = MaterialTheme.colorScheme.background,
                 tonalElevation = if (headerOffsetPx < 0f && headerOffsetPx > -headerHeightPx) 3.dp else 0.dp,
@@ -232,7 +320,12 @@ import video.peach.android.player.PlaybackViewModel
                 .fillMaxSize()
                 .nestedScroll(nestedScrollConnection)
         ) {
+            val listState = rememberLazyListState()
+            LaunchedEffect(listState.canScrollForward, listState.canScrollBackward) {
+                if (!listState.canScrollForward && !listState.canScrollBackward) headerOffsetPx = 0f
+            }
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = 18.dp,
@@ -258,7 +351,12 @@ import video.peach.android.player.PlaybackViewModel
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onSizeChanged { if (it.height > 0) headerHeightPx = it.height.toFloat() }
+                    .onSizeChanged {
+                        if (it.height > 0) {
+                            headerHeightPx = it.height.toFloat()
+                            headerOffsetPx = headerOffsetPx.coerceIn(-headerHeightPx, 0f)
+                        }
+                    }
                     .graphicsLayer { translationY = headerOffsetPx },
                 color = MaterialTheme.colorScheme.background,
                 tonalElevation = if (headerOffsetPx < 0f && headerOffsetPx > -headerHeightPx) 3.dp else 0.dp,
@@ -269,7 +367,10 @@ import video.peach.android.player.PlaybackViewModel
         }
     }
     if (showSections) FeatureSheet(vm, state.group, { showSections = false }) { path -> showSections = false; vm.navigate(path) }
-    if (filter && endpoint != null) FilterDialog(endpoint, state.query, { filter = false }) { filter = false; vm.refresh(it) }
+    if (filter && endpoint != null) {
+        val filterFields = remember(endpoint) { vm.registry.filterFields(endpoint) }
+        FilterDialog(endpoint, filterFields, state.query, vm.client, { filter = false }) { filter = false; vm.refresh(it) }
+    }
     chosen?.let { (action, seed) ->
         val formSeed = remember(action, seed) { vm.actionSeed(action, seed) }
         ActionDialog(action, formSeed, state.writing, state.error, { chosen = null }, vm.registry.credentialGuides) { body -> vm.send(action, body) { chosen = null } }
@@ -278,7 +379,33 @@ import video.peach.android.player.PlaybackViewModel
         selectedRecord = null
         if (selected.text("media_kind") == "image") gallery = galleryImages(selected)
         else if (selected.optBoolean("_follow")) vm.client?.let { player.open(it, selected, state.fixedSpeed, state.boost) } else vm.openItem(selected)
+    }, onAddPlaylist = { assetId ->
+        selectedRecord = null
+        addPlaylistIds = listOf(assetId)
     }) }
+    addPlaylistIds?.let { ids ->
+        AddToPlaylistDialog(ids, vm.client, vm) {
+            addPlaylistIds = null
+            batchMode = false
+            selectedIds = emptyMap()
+        }
+    }
+    if (batchDisposeConfirm) {
+        AlertDialog(
+            onDismissRequest = { batchDisposeConfirm = false },
+            title = { Text("确认批量弃置") },
+            text = { Text("确定要将已选的 ${selectedIds.size} 部作品移入弃置吗？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    batchDisposeConfirm = false
+                    runBatch("dispose")
+                }) { Text("确认弃置", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { batchDisposeConfirm = false }) { Text("取消") }
+            }
+        )
+    }
     if (gallery.isNotEmpty()) Gallery(gallery, vm.client) { gallery = emptyList() }
 }
 
@@ -293,8 +420,16 @@ private fun CatalogHeader(
     onSearchChange: (String) -> Unit,
     onFilterClick: () -> Unit,
     onActionClick: (Pair<Endpoint, JSONObject?>) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    supportsBatch: Boolean = false,
+    batchMode: Boolean = false,
+    selectedCount: Int = 0,
+    allSelected: Boolean = false,
+    onToggleBatch: () -> Unit = {},
+    onSelectAllToggle: () -> Unit = {},
+    onBatchAction: (String) -> Unit = {}
 ) {
+    val activeSearch = state.query["q"].orEmpty()
     var searchExpanded by remember(state.page, state.section) { mutableStateOf(search.isNotEmpty()) }
 
     Column(modifier.fillMaxWidth()) {
@@ -351,7 +486,9 @@ private fun CatalogHeader(
                             IconButton(
                                 onClick = {
                                     onSearchChange("")
-                                    vm.refresh(state.query - "q" + ("offset" to "0"))
+                                    if (activeSearch.isNotEmpty()) {
+                                        vm.refresh(state.query - "q" + ("offset" to "0"))
+                                    }
                                 },
                                 modifier = Modifier.size(24.dp)
                             ) {
@@ -364,10 +501,7 @@ private fun CatalogHeader(
                 IconButton(
                     onClick = {
                         searchExpanded = false
-                        if (search.isNotEmpty()) {
-                            onSearchChange("")
-                            vm.refresh(state.query - "q" + ("offset" to "0"))
-                        }
+                        onSearchChange(activeSearch)
                     },
                     modifier = Modifier.size(36.dp)
                 ) {
@@ -406,7 +540,7 @@ private fun CatalogHeader(
                     Icon(
                         Icons.Rounded.Search,
                         "展开搜索",
-                        tint = if (search.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (activeSearch.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
@@ -417,6 +551,16 @@ private fun CatalogHeader(
                         "筛选与排序",
                         tint = if (hasActiveFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+
+                if (supportsBatch) {
+                    IconButton(onClick = onToggleBatch, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            Icons.Rounded.Checklist,
+                            if (batchMode) "退出多选" else "批量管理",
+                            tint = if (batchMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
                 if (state.page == "/api/items") {
@@ -431,6 +575,59 @@ private fun CatalogHeader(
 
                 IconButton(onClick = { vm.refresh() }, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Rounded.Refresh, "刷新", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+
+        if (batchMode) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        "已选 $selectedCount 项",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onSelectAllToggle, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text(if (allSelected) "全不选" else "全选", style = MaterialTheme.typography.labelMedium)
+                    }
+                    val batchEnabled = selectedCount > 0 && !state.writing
+                    IconButton(onClick = { onBatchAction("like") }, enabled = batchEnabled, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.Favorite, "批量喜欢", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = { onBatchAction("seen") }, enabled = batchEnabled, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.CheckCircle, "批量看过", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = { onBatchAction("later") }, enabled = batchEnabled, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.BookmarkBorder, "批量稍后看", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = { onBatchAction("playlist") }, enabled = batchEnabled, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "加入播放列表", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = { onBatchAction("dispose") }, enabled = batchEnabled, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.Rounded.DeleteOutline,
+                            "批量弃置",
+                            tint = if (batchEnabled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(onClick = onToggleBatch, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.Close, "关闭多选", modifier = Modifier.size(18.dp))
+                    }
                 }
             }
         }
@@ -575,11 +772,19 @@ fun primaryRows(payload: JSONObject?, page: String): List<JSONObject> {
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun RecordSheet(record: JSONObject, client: PeachClient?, actions: List<Endpoint>, onClose: () -> Unit, onAction: (Endpoint) -> Unit, onPlay: (JSONObject) -> Unit) {
+@Composable fun RecordSheet(record: JSONObject, client: PeachClient?, actions: List<Endpoint>, onClose: () -> Unit, onAction: (Endpoint) -> Unit, onPlay: (JSONObject) -> Unit, onAddPlaylist: ((Any) -> Unit)? = null) {
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(Modifier.fillMaxWidth().heightIn(max = 650.dp).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(titleOf(record), style = MaterialTheme.typography.titleLarge)
             if (record.has("id") && (record.has("location") || record.optBoolean("_follow"))) Button(onClick = { onPlay(record) }, Modifier.fillMaxWidth()) { Icon(Icons.Rounded.PlayArrow, null); Text(if (record.text("media_kind") == "image") "查看图片集" else "播放") }
+            val recordId = record.idOrNull()
+            if (onAddPlaylist != null && recordId != null && record.has("location") && record.optString("location") != "online") {
+                OutlinedButton(onClick = { onAddPlaylist(recordId) }, Modifier.fillMaxWidth()) {
+                    Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("加入播放列表")
+                }
+            }
             val attachments = record.optJSONArray("media_items")?.objects().orEmpty()
             attachments.filter { it.text("media_kind") == "video" }.forEach { media ->
                 OutlinedButton(onClick = { onPlay(JSONObject(record.toString()).put("_media_index", media.optInt("index")).put("media_kind", "video")) }, Modifier.fillMaxWidth()) {
@@ -600,6 +805,8 @@ fun primaryRows(payload: JSONObject?, page: String): List<JSONObject> {
     var action by remember(item) { mutableStateOf<Endpoint?>(null) }
     var gallery by remember(item) { mutableStateOf(false) }
     var crop by remember(item) { mutableStateOf(false) }
+    var showAddPlaylist by remember(item) { mutableStateOf(false) }
+    val itemId = item.idOrNull() ?: item.text("id")
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var externalBusy by remember { mutableStateOf(false) }
@@ -616,7 +823,7 @@ fun primaryRows(payload: JSONObject?, page: String): List<JSONObject> {
             scope.launch {
                 runCatching {
                     val ticket = client.post("/api/external-playback?id=${item.text("id")}")
-                    val intent = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(client.resolve(ticket.getString("url"))), "video/*")
+                    val intent = Intent(Intent.ACTION_VIEW).setDataAndType(client.resolve(ticket.getString("url")).toUri(), "video/*")
                     context.startActivity(Intent.createChooser(intent, "选择播放器"))
                 }.onFailure { vm.error(it.localizedMessage ?: "没有可用的外部播放器") }
                 externalBusy = false
@@ -624,11 +831,32 @@ fun primaryRows(payload: JSONObject?, page: String): List<JSONObject> {
         }, enabled = !externalBusy, modifier = Modifier.fillMaxWidth()) { Text(if (externalBusy) "正在获取临时播放链接…" else "使用其他播放器") }
         if (galleryImages(item).isNotEmpty()) OutlinedButton(onClick = { gallery = true }, Modifier.fillMaxWidth()) { Text("查看图片集") }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AssistChip(onClick = { vm.registry.post("/api/watch-later")?.let { vm.send(it, JSONObject().put("id", item.getLong("id"))) { result -> item.put("watch_later", result.optBoolean("watch_later")); vm.openItem(item) } } }, label = { Text(if (item.flag("watch_later")) "移出稍后看" else "稍后看") }, leadingIcon = { Icon(Icons.Rounded.BookmarkBorder, null, Modifier.size(18.dp)) })
-            AssistChip(onClick = { vm.registry.post("/api/preference")?.let { vm.send(it, JSONObject().put("id", item.getLong("id")).put("liked", !item.flag("liked"))) { vm.openItem(item) } } }, label = { Text(if (item.flag("liked")) "取消喜欢" else "喜欢") }, leadingIcon = { Icon(Icons.Rounded.FavoriteBorder, null, Modifier.size(18.dp)) })
+            AssistChip(onClick = { vm.registry.post("/api/watch-later")?.let { vm.send(it, JSONObject().put("id", itemId)) { result -> val updated = JSONObject(item.toString()).put("watch_later", result.optBoolean("watch_later")); vm.openItem(updated) } } }, label = { Text(if (item.flag("watch_later")) "移出稍后看" else "稍后看") }, leadingIcon = { Icon(Icons.Rounded.BookmarkBorder, null, Modifier.size(18.dp)) })
+            AssistChip(onClick = { vm.registry.post("/api/preference")?.let { vm.send(it, JSONObject().put("id", itemId).put("liked", !item.flag("liked"))) { vm.openItem(item) } } }, label = { Text(if (item.flag("liked")) "取消喜欢" else "喜欢") }, leadingIcon = { Icon(Icons.Rounded.FavoriteBorder, null, Modifier.size(18.dp)) })
+            AssistChip(onClick = { vm.registry.post("/api/feedback")?.let { vm.send(it, JSONObject().put("kind", "seen").put("id", itemId)) { vm.openItem(item) } } }, label = { Text("标记看过") }, leadingIcon = { Icon(Icons.Rounded.CheckCircle, null, Modifier.size(18.dp)) })
+            if (item.idOrNull() != null && item.optString("location") != "online") {
+                AssistChip(onClick = { showAddPlaylist = true }, label = { Text("加入列表") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null, Modifier.size(18.dp)) })
+            }
             AssistChip(onClick = { vm.navigate("/api/editions", mapOf("id" to item.text("id"))) }, label = { Text("版本") })
             AssistChip(onClick = { vm.navigate("/api/parts", mapOf("id" to item.text("id"))) }, label = { Text("分卷") })
             AssistChip(onClick = { vm.navigate("/api/related", mapOf("id" to item.text("id"))) }, label = { Text("相关推荐") })
+        }
+        val currentRating = (item.opt("rating") as? Number)?.toInt() ?: (item.opt("user_rating") as? Number)?.toInt() ?: 0
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("评分", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterVertically))
+            for (star in 1..5) {
+                FilterChip(
+                    selected = currentRating == star,
+                    onClick = {
+                        vm.registry.post("/api/feedback")?.let { ep ->
+                            vm.send(ep, JSONObject().put("kind", "rate").put("id", itemId).put("value", star)) {
+                                vm.openItem(item)
+                            }
+                        }
+                    },
+                    label = { Text("${star}★") }
+                )
+            }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (item.text("code").isNotBlank()) OutlinedButton(onClick = { crop = true }) { Text("封面取景") }
@@ -639,6 +867,11 @@ fun primaryRows(payload: JSONObject?, page: String): List<JSONObject> {
         Spacer(Modifier.height(30.dp))
     }
     action?.let { endpoint -> ActionDialog(endpoint, item, state.writing, state.error, { action = null }, vm.registry.credentialGuides) { body -> vm.send(endpoint, body) { action = null; vm.openItem(item) } } }
+    if (showAddPlaylist) {
+        item.idOrNull()?.let { assetId ->
+            AddToPlaylistDialog(listOf(assetId), vm.client, vm) { showAddPlaylist = false }
+        } ?: run { showAddPlaylist = false }
+    }
     if (gallery) Gallery(galleryImages(item), vm.client) { gallery = false }
     if (crop && vm.client != null) CoverCrop(vm.client!!, item.text("code")) { crop = false }
 }

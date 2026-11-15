@@ -19,15 +19,22 @@ object CatalogPaging {
     }
 
     fun append(previous: JSONObject, incoming: JSONObject): JSONObject {
-        val merged = JSONObject(incoming.toString())
+        val merged = JSONObject()
+        val keys = incoming.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            merged.put(k, incoming.get(k))
+        }
         for (key in collections) {
             val before = previous.optJSONArray(key) ?: continue
             val after = incoming.optJSONArray(key) ?: continue
-            val seen = mutableSetOf<String>()
+            val seen = HashSet<String>(before.length() + after.length())
             val values = JSONArray()
             for (array in listOf(before, after)) for (index in 0 until array.length()) {
                 val row = array.get(index)
-                val identity = if (row is JSONObject) row.text("id", "entity_id", "release_key", "k").ifBlank { row.toString() } else row.toString()
+                val identity = if (row is JSONObject) {
+                    row.text("id", "entity_id", "release_key", "k", "canonical_name", "name", "code", "path").ifBlank { row.toString() }
+                } else row.toString()
                 if (seen.add(identity)) values.put(row)
             }
             merged.put(key, values)

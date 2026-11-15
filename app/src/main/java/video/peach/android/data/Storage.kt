@@ -80,6 +80,8 @@ data class PlaybackPosition(val server: String, val kind: String, val asset: Str
     suspend fun position(server: String, kind: String, asset: String, edition: String): PlaybackPosition?
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun position(record: PlaybackPosition)
     @Query("DELETE FROM CacheRecord WHERE server=:server") suspend fun clear(server: String)
+    @Query("DELETE FROM CacheRecord WHERE server = :server AND `key` NOT IN (SELECT `key` FROM CacheRecord WHERE server = :server ORDER BY updatedAt DESC LIMIT :keep)")
+    suspend fun pruneCache(server: String, keep: Int = 100)
 }
 @Database(entities = [CacheRecord::class, PlaybackPosition::class], version = 1, exportSchema = false)
 abstract class PeachDatabase : RoomDatabase() { abstract fun dao(): PeachDao }

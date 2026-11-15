@@ -1,10 +1,11 @@
+import org.gradle.api.GradleException
 import java.security.KeyStore
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
-    id("org.jetbrains.kotlin.kapt")
+    id("com.google.devtools.ksp")
 }
 android {
     namespace = "video.peach.android"
@@ -28,13 +29,17 @@ android {
             val storePass = System.getenv("KEYSTORE_PASSWORD")?.trim() ?: (project.findProperty("KEYSTORE_PASSWORD") as? String)?.trim()
             var keyAliasStr = System.getenv("KEY_ALIAS")?.trim() ?: (project.findProperty("KEY_ALIAS") as? String)?.trim()
             val keyPass = System.getenv("KEY_PASSWORD")?.trim() ?: (project.findProperty("KEY_PASSWORD") as? String)?.trim()
+            val requireReleaseSigning = System.getenv("REQUIRE_RELEASE_SIGNING")?.trim().equals("true", ignoreCase = true)
 
-            val ksFile = if (!keystorePath.isNullOrEmpty()) {
+            if (!keystorePath.isNullOrEmpty()) {
                 val candidate = file(keystorePath)
-                if (candidate.exists()) candidate else rootProject.file(keystorePath)
-            } else null
-
-            if (ksFile != null && ksFile.exists() && !storePass.isNullOrEmpty()) {
+                val ksFile = if (candidate.exists()) candidate else rootProject.file(keystorePath)
+                if (!ksFile.exists()) {
+                    throw GradleException("指定的 Release Keystore 文件不存在: $keystorePath")
+                }
+                if (storePass.isNullOrEmpty()) {
+                    throw GradleException("已指定 KEYSTORE_PATH 但未提供 KEYSTORE_PASSWORD")
+                }
                 try {
                     val ks = KeyStore.getInstance(KeyStore.getDefaultType())
                     ksFile.inputStream().use { ks.load(it, storePass.toCharArray()) }
@@ -51,13 +56,15 @@ android {
                         }
                     }
                 } catch (e: Exception) {
-                    println("Keystore 读取提示: ${e.message}")
+                    throw GradleException("加载 Release Keystore 失败，请检查文件格式或密码: ${e.message}", e)
                 }
 
                 storeFile = ksFile
                 storePassword = storePass
                 keyAlias = keyAliasStr
                 keyPassword = if (!keyPass.isNullOrEmpty()) keyPass else storePass
+            } else if (requireReleaseSigning) {
+                throw GradleException("当前处于严格发布模式 (REQUIRE_RELEASE_SIGNING=true)，必须配置有效的 Release 签名密钥")
             } else {
                 initWith(getByName("debug"))
             }
@@ -65,7 +72,9 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
         }
     }
@@ -86,7 +95,7 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.room:room-runtime:2.7.1")
     implementation("androidx.room:room-ktx:2.7.1")
-    kapt("androidx.room:room-compiler:2.7.1")
+    ksp("androidx.room:room-compiler:2.7.1")
     implementation("androidx.datastore:datastore-preferences:1.1.4")
     val media = "1.6.1"
     implementation("androidx.media3:media3-exoplayer:$media")

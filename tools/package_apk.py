@@ -47,15 +47,11 @@ for variant, suffix in variants:
     })
 
 if new_sums:
+    for old_apk in dist.glob("Peach-Android-*.apk"):
+        if old_apk.name not in new_sums:
+            old_apk.unlink()
     sums_file = dist / "SHA256SUMS"
-    existing_sums = {}
-    if sums_file.exists():
-        for line in sums_file.read_text().splitlines():
-            parts = line.strip().split(None, 1)
-            if len(parts) == 2:
-                existing_sums[parts[1]] = parts[0]
-    existing_sums.update(new_sums)
-    sums_content = "".join(f"{h}  {f}\n" for f, h in sorted(existing_sums.items()))
+    sums_content = "".join(f"{h}  {f}\n" for f, h in sorted(new_sums.items()))
     sums_file.write_text(sums_content)
 
 print(json.dumps(packaged, indent=2))

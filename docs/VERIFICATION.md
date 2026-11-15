@@ -1,8 +1,10 @@
 # 实施与验收记录
 
-日期：2026-10-24。当前交付为可安装开发测试版，**完整迁移目标尚未验收完成**，不能标记所有远程功能通过。
+日期：2026-11-15。当前交付为可安装开发测试版，**完整迁移目标尚未验收完成**，不能标记所有远程功能通过。
 
 ## 已有证据
+
+0.1.5（本地构建与静态质量修复）完成 kapt 向 KSP（`2.1.20-1.0.32`）迁移，为 Release 构建启用 R8 代码与资源压缩（[app/proguard-rules.pro](../app/proguard-rules.pro)，`Peach-Android-0.1.5.apk` 从压缩前约 16.4 MB 降至 3,683,951 字节 / 3.5 MB，`Peach-Android-0.1.5-debug.apk` 为 23,866,603 字节 / 23 MB），补充 Release 签名校验与 `REQUIRE_RELEASE_SIGNING` 严格模式，将历史 `dist/` APK 移出 Git 索引并加入 `.gitignore`，同时修复 `tools/package_apk.py` 与 `.github/workflows/build-apk.yml` 的陈旧产物残留问题。逻辑与体验层面修复协议动作映射（`/api/feeds` 与 `/api/feed` 复用 `feeds` 家族）、结构化筛选器（`FilterDialog` 适配布尔开关、库/地区/标签芯片筛选）、`CatalogPaging.append` 浅拷贝去重与 `Dispatchers.Default`/`IO` 后台解析、Room 缓存上限裁剪（`pruneCache(..., 100)`）及退出登录清缓存、字幕格式 MIME 推断与清晰度切换/临时缓存清理、非纯数字资产 ID（`idOrRaw` / `idOrNull`）与不修改原对象拷贝保护、Android 12+ 自动/无缝画中画及 `sourceRectHint` 绑定、播放列表（`PlaylistsContent` / `AddToPlaylistDialog`）与云下载（`DownloadsContent`）原生面板、目录批量操作（喜欢/看过/稍后看/加入列表/二次确认弃置）与详情页快速看过/评分交互、`TopAppBar` HTTP 未加密提示回归，以及高频随机点击进度条导致的播放失败问题（拆分为仅真实暂停触发 `flush`、媒体专用独立 `mediaHttp` 并发池、`180ms`/缓冲期 `seek` 合并与末尾安全钳制、优先 `/api/stream-plan` 会话直连、时间轴预览防抖与采样尺寸限制、`DefaultLoadErrorHandlingPolicy(6)` 指数退避重试及已播放会话有限静默自愈）。本地已验证：`./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:lintDebug :app:assembleRelease :app:assembleDebug` 退出码 0，JVM 单元测试 33 项全部通过（新增 `RegressionFixesTest` 6 项、`PlaybackSeekResilienceTest` 4 项），Instrumentation 测试源码编译通过（本次未连接真机或模拟器运行端到端用例），Android Lint 检查 0 错误、代码/资源/清单警告全部清零（仅剩 16 条 `GradleDependency` 依赖升级提示），`python3 tools/package_apk.py` 打包及 APK 完整性校验通过。
 
 0.1.3 优化 4K 直连与关键帧秒开、播放返回直退、画面比例（Fit/Crop/Fill）循环与切换、多音轨选择切换、双击分区手势（左侧退10s/右侧进10s/中间暂停播放）、全屏挖孔屏延伸、Coil 250MB 磁盘缓存与异步 SecretStore，以及瀑布流与全局 Lazy 列表稳定 key 与 contentType 性能调优。22 项 JVM 测试全部通过；Android 13 (API 33) 模拟器端到端执行全部 14 项原生集成与回归用例（13 项通过，1 项预设跳过，0 失败），覆盖完整 435 项分页加载及 503 重试、艺人作品与标签导航、系统返回键回退、封面取景、原生业务内容展示、正常 MP4 Range 播放、长按临时倍速与恢复、HLS 播放与取消、字幕选择与样式调节、画中画会话保持以及文件整理预览与表单填充。最新完整证据与截图保存在 `verification/0.1.3/`。
 

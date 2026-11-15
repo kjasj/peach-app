@@ -6,6 +6,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -104,12 +105,105 @@ import video.peach.android.data.*
     }
 }
 
-@Composable fun FilterDialog(endpoint: Endpoint, query: Map<String, String>, onClose: () -> Unit, onApply: (Map<String, String>) -> Unit) {
+@OptIn(ExperimentalLayoutApi::class)
+@Composable fun FilterDialog(
+    endpoint: Endpoint,
+    fields: List<ProtocolField>,
+    query: Map<String, String>,
+    client: PeachClient? = null,
+    onClose: () -> Unit,
+    onApply: (Map<String, String>) -> Unit
+) {
     val values = remember(endpoint, query) { mutableStateMapOf<String, String>().apply { putAll(query) } }
+    var libraryChoices by remember(endpoint.path, client) { mutableStateOf<List<String>>(emptyList()) }
+    var regionChoices by remember(endpoint.path, client) { mutableStateOf<List<String>>(emptyList()) }
+    var tagSuggestions by remember(endpoint.path, client) { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(endpoint.path, client) {
+        if (endpoint.path == "/api/items" && client != null) {
+            runCatching { client.get("/api/libraries") }.onSuccess { res ->
+                val libs = res.optJSONArray("libraries")?.objects()
+                    ?.mapNotNull { it.text("id", "name", "key").takeIf(String::isNotBlank) }
+                    .orEmpty()
+                if (libs.isNotEmpty()) libraryChoices = libs.distinct()
+            }
+            runCatching { client.get("/api/facets", values.toMap().filterKeys { it in listOf("jav", "state") }) }.onSuccess { res ->
+                val regions = res.optJSONArray("regions")?.let { arr ->
+                    (0 until arr.length()).mapNotNull { i ->
+                        when (val row = arr.opt(i)) {
+                            is JSONObject -> row.text("value", "k", "name").takeIf(String::isNotBlank)
+                            is String -> row.takeIf(String::isNotBlank)
+                            else -> null
+                        }
+                    }
+                }.orEmpty()
+                val tags = res.optJSONArray("tags")?.let { arr ->
+                    (0 until arr.length()).mapNotNull { i ->
+                        when (val row = arr.opt(i)) {
+                            is JSONObject -> row.text("k", "name", "value").takeIf(String::isNotBlank)
+                            is String -> row.takeIf(String::isNotBlank)
+                            else -> null
+                        }
+                    }
+                }.orEmpty()
+                if (regions.isNotEmpty()) regionChoices = regions.distinct().take(16)
+                if (tags.isNotEmpty()) tagSuggestions = tags.distinct().take(20)
+            }
+        }
+    }
     AlertDialog(onDismissRequest = onClose, title = { Text("${endpoint.title} · 筛选") }, text = {
         Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            val fields = endpoint.fields.map { it.key }.filterNot { it in listOf("offset", "seed") }.ifEmpty { listOf("q") }.distinct()
-            for (key in fields) OutlinedTextField(values[key].orEmpty(), { values[key] = it }, label = { Text(Labels.of(key)) }, modifier = Modifier.fillMaxWidth())
+            for (field in fields) {
+                val choices = when {
+                    field.choices.isNotEmpty() -> field.choices
+                    field.key == "library" -> libraryChoices
+                    field.key == "region" -> regionChoices
+                    else -> emptyList()
+                }
+                when {
+                    field.type == "boolean" -> {
+                        val checked = values[field.key].let { it == "1" || it.equals("true", ignoreCase = true) }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(Labels.of(field.key), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            Switch(checked = checked, onCheckedChange = { on -> if (on) values[field.key] = "1" else values.remove(field.key) })
+                        }
+                    }
+                    choices.isNotEmpty() -> {
+                        Text(Labels.of(field.key), style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            choices.forEach { option ->
+                                val selected = values[field.key] == option
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { if (selected) values.remove(field.key) else values[field.key] = option },
+                                    label = { Text(Labels.of(option)) }
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        OutlinedTextField(
+                            value = values[field.key].orEmpty(),
+                            onValueChange = { values[field.key] = it },
+                            label = { Text(Labels.of(field.key)) },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = if (field.type == "number") KeyboardType.Decimal else KeyboardType.Text)
+                        )
+                        if (field.key == "tag" && tagSuggestions.isNotEmpty()) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                tagSuggestions.forEach { tag ->
+                                    val selected = values["tag"] == tag
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { if (selected) values.remove("tag") else values["tag"] = tag },
+                                        label = { Text(tag) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }, confirmButton = { Button(onClick = { onApply(values.toMap().filterValues { it.isNotBlank() } + ("offset" to "0")) }) { Text("应用筛选") } }, dismissButton = { TextButton(onClick = { onApply(emptyMap()) }) { Text("清除筛选") } })
 }
