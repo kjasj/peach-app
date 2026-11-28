@@ -50,6 +50,7 @@ import video.peach.android.*
 import video.peach.android.R
 import video.peach.android.data.*
 import video.peach.android.player.PlaybackViewModel
+import video.peach.android.ui.common.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun ConnectionScreen(vm: AppViewModel, state: ScreenState, close: (() -> Unit)? = null) {

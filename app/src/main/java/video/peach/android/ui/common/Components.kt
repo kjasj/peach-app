@@ -1,6 +1,6 @@
-package video.peach.android.ui
+package video.peach.android.ui.common
 
-import androidx.compose.foundation.background
+import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -11,37 +11,47 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import coil.ImageLoader
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import androidx.compose.ui.platform.LocalContext
 import org.json.JSONArray
 import org.json.JSONObject
 import video.peach.android.data.*
-import android.content.Intent
 
-val LocalPeachImages = staticCompositionLocalOf<ImageLoader?> { null }
-
-@Composable fun Notice(text: String, error: Boolean = false, action: String? = null, onClick: () -> Unit = {}) {
-    Surface(color = if (error) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+@Composable
+fun Notice(text: String, error: Boolean = false, action: String? = null, onClick: () -> Unit = {}) {
+    Surface(
+        color = if (error) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (error) Icons.Rounded.Info else Icons.Rounded.CloudOff, null, Modifier.size(20.dp))
-            Spacer(Modifier.width(10.dp)); Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.width(10.dp))
+            Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
             if (action != null) TextButton(onClick = onClick) { Text(action) }
         }
     }
 }
 
-@Composable fun EmptyState(title: String = "这里还没有内容", message: String = "添加媒体或调整筛选后，内容就会出现在这里。", retry: (() -> Unit)? = null) {
+@Composable
+fun EmptyState(title: String = "这里还没有内容", message: String = "添加媒体或调整筛选后，内容就会出现在这里。", retry: (() -> Unit)? = null) {
     Column(Modifier.fillMaxWidth().padding(36.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(Icons.Rounded.VideoLibrary, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.outline)
         Text(title, style = MaterialTheme.typography.titleMedium)
@@ -50,30 +60,71 @@ val LocalPeachImages = staticCompositionLocalOf<ImageLoader?> { null }
     }
 }
 
-@Composable fun PeachImage(client: PeachClient?, path: String, description: String?, modifier: Modifier, scale: ContentScale = ContentScale.Crop, cover: JSONObject? = null, onAspect: ((Float) -> Unit)? = null) {
-    val context = LocalContext.current
-    val shared = LocalPeachImages.current
-    val loader = shared ?: remember(client) { ImageLoader.Builder(context).apply { client?.let { okHttpClient(it.readHttp) } }.build() }
-    val uri = remember(client, path) { runCatching { client?.resolve(path) }.getOrNull() }
-    val coverKey = cover?.let(Artwork::coverCacheKey)
-    val request = remember(context, uri, coverKey) {
-        ImageRequest.Builder(context).data(uri).apply {
-            if (cover != null) { allowHardware(false); transformations(CoverTransform(cover)) }
-        }.crossfade(true).build()
+@Composable
+fun CollapsibleHeaderBox(
+    resetKey: Any?,
+    header: @Composable () -> Unit,
+    content: @Composable (topPadding: Dp, onResetHeader: () -> Unit) -> Unit
+) {
+    val density = LocalDensity.current
+    var headerHeightPx by remember { mutableFloatStateOf(with(density) { 72.dp.toPx() }) }
+    var headerOffsetPx by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(resetKey) {
+        headerOffsetPx = 0f
     }
-    if (shared == null) DisposableEffect(loader) { onDispose { loader.shutdown() } }
-    Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant)) {
-        Icon(Icons.Rounded.Movie, null, Modifier.align(Alignment.Center).size(30.dp), tint = MaterialTheme.colorScheme.outline)
-        if (uri != null) AsyncImage(model = request, imageLoader = loader, contentDescription = description, modifier = Modifier.fillMaxSize(), contentScale = scale,
-            onSuccess = { result ->
-                val drawable = result.result.drawable
-                val aspect = drawable.intrinsicWidth.toFloat() / drawable.intrinsicHeight
-                if (aspect.isFinite() && aspect > 0) onAspect?.invoke(aspect)
-            })
+
+    val nestedScrollConnection = remember(headerHeightPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val delta = available.y
+                if (delta < 0f) {
+                    headerOffsetPx = (headerOffsetPx + delta).coerceIn(-headerHeightPx, 0f)
+                    return Offset.Zero
+                }
+                val prev = headerOffsetPx
+                val newOffset = (headerOffsetPx + delta).coerceIn(-headerHeightPx, 0f)
+                headerOffsetPx = newOffset
+                return Offset(0f, newOffset - prev)
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(nestedScrollConnection)
+    ) {
+        content(with(density) { headerHeightPx.toDp() } + 6.dp) { headerOffsetPx = 0f }
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onSizeChanged {
+                    if (it.height > 0) {
+                        headerHeightPx = it.height.toFloat()
+                        headerOffsetPx = headerOffsetPx.coerceIn(-headerHeightPx, 0f)
+                    }
+                }
+                .graphicsLayer { translationY = headerOffsetPx },
+            color = MaterialTheme.colorScheme.background,
+            tonalElevation = if (headerOffsetPx < 0f && headerOffsetPx > -headerHeightPx) 3.dp else 0.dp,
+            shadowElevation = if (headerOffsetPx < 0f && headerOffsetPx > -headerHeightPx) 3.dp else 0.dp
+        ) {
+            header()
+        }
     }
 }
 
-@Composable fun MediaCard(item: JSONObject, client: PeachClient?, modifier: Modifier = Modifier, selected: Boolean? = null, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+@Composable
+fun MediaCard(
+    item: JSONObject,
+    client: PeachClient?,
+    modifier: Modifier = Modifier,
+    selected: Boolean? = null,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit
+) {
     val path = Artwork.imagePath(item)
     val official = Artwork.official(item)
     var aspect by rememberSaveable(client?.profile?.id, path, item.optJSONObject("poster_box")?.toString()) { mutableFloatStateOf(Artwork.aspect(item)) }
@@ -94,8 +145,10 @@ val LocalPeachImages = staticCompositionLocalOf<ImageLoader?> { null }
                     )
                 }
             }
-            if (item.optDouble("duration", 0.0) > 0) Surface(color = androidx.compose.ui.graphics.Color.Black.copy(alpha = .7f), shape = RoundedCornerShape(5.dp), modifier = Modifier.align(Alignment.BottomEnd).padding(7.dp)) {
-                Text(formatClock((item.optDouble("duration") * 1000).toLong()), Modifier.padding(horizontal = 5.dp, vertical = 2.dp), color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.labelSmall)
+            if (item.optDouble("duration", 0.0) > 0) {
+                Surface(color = Color.Black.copy(alpha = .7f), shape = RoundedCornerShape(5.dp), modifier = Modifier.align(Alignment.BottomEnd).padding(7.dp)) {
+                    Text(formatClock((item.optDouble("duration") * 1000).toLong()), Modifier.padding(horizontal = 5.dp, vertical = 2.dp), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                }
             }
         }
         Text(item.displayTitle(), Modifier.padding(top = 9.dp, start = 2.dp, end = 2.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -105,7 +158,8 @@ val LocalPeachImages = staticCompositionLocalOf<ImageLoader?> { null }
 }
 
 /** JSON 契约转换成原生信息行，敏感字段不在只读概览中回显。 */
-@Composable fun RecordView(record: JSONObject, client: PeachClient?, depth: Int = 0, onRecord: ((JSONObject) -> Unit)? = null) {
+@Composable
+fun RecordView(record: JSONObject, client: PeachClient?, depth: Int = 0, onRecord: ((JSONObject) -> Unit)? = null) {
     val context = LocalContext.current
     fun open(value: String) {
         val uri = value.toUri()
@@ -155,7 +209,8 @@ val LocalPeachImages = staticCompositionLocalOf<ImageLoader?> { null }
     }
 }
 
-@Composable fun RecordCard(record: JSONObject, client: PeachClient?, onClick: ((JSONObject) -> Unit)? = null) {
+@Composable
+fun RecordCard(record: JSONObject, client: PeachClient?, onClick: ((JSONObject) -> Unit)? = null) {
     var expanded by remember(record) { mutableStateOf(false) }
     Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {

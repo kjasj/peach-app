@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.launch
 import video.peach.android.player.*
 import video.peach.android.ui.*
+import video.peach.android.ui.common.*
 import video.peach.android.data.AppNavigation
 import video.peach.android.data.displayName
 import video.peach.android.data.readBounded
@@ -50,14 +51,7 @@ class MainActivity : ComponentActivity() {
             val playing by playback.state.collectAsStateWithLifecycle()
             var playerBounds by remember { mutableStateOf<android.graphics.Rect?>(null) }
             currentPlayerBounds = playerBounds
-            val images = remember(state.connected?.id) {
-                coil.ImageLoader.Builder(this)
-                    .apply { app.client?.let { okHttpClient(it.readHttp) } }
-                    .diskCache { coil.disk.DiskCache.Builder().directory(cacheDir.resolve("image_cache")).maxSizeBytes(250L * 1024 * 1024).build() }
-                    .memoryCache { coil.memory.MemoryCache.Builder(this).maxSizePercent(0.25).build() }
-                    .respectCacheHeaders(false)
-                    .build()
-            }
+            val images = remember(state.connected?.id) { createPeachImageLoader(this, app.client) }
             DisposableEffect(images) { onDispose { images.shutdown() } }
             CompositionLocalProvider(LocalPeachImages provides images) { PeachTheme(state.theme) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -87,14 +81,8 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun buildPipParams(playing: PlayingState, sourceRect: android.graphics.Rect?): PictureInPictureParams {
-        val w = playing.videoWidth.coerceAtLeast(1)
-        val h = playing.videoHeight.coerceAtLeast(1)
-        val ratio = w.toFloat() / h.toFloat()
-        val clampedRatio = when {
-            ratio < 0.42f -> Rational(100, 239)
-            ratio > 2.38f -> Rational(239, 100)
-            else -> Rational(w, h)
-        }
+        val (w, h) = clampPipAspectRatio(playing.videoWidth, playing.videoHeight)
+        val clampedRatio = Rational(w, h)
         val builder = PictureInPictureParams.Builder().setAspectRatio(clampedRatio)
         if (sourceRect != null && !sourceRect.isEmpty) {
             builder.setSourceRectHint(sourceRect)

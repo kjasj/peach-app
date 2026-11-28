@@ -16,6 +16,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import video.peach.android.AppViewModel
 import video.peach.android.data.*
+import video.peach.android.ui.common.*
 
 @Composable fun TasksContent(payload: JSONObject, vm: AppViewModel, modifier: Modifier = Modifier) {
     val sections = listOf("running" to "正在进行", "skipped" to "未执行", "finished" to "最近完成", "runs" to "任务记录")

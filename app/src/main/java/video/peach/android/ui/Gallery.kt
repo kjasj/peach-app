@@ -21,6 +21,7 @@ import androidx.compose.ui.window.DialogProperties
 import org.json.JSONArray
 import org.json.JSONObject
 import video.peach.android.data.*
+import video.peach.android.ui.common.*
 
 fun galleryImages(record: JSONObject): List<Pair<String, String>> {
     val images = mutableListOf<Pair<String, String>>()

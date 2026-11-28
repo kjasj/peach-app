@@ -3,12 +3,16 @@ package video.peach.android
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.ui.AspectRatioFrameLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import video.peach.android.player.clampPipAspectRatio
 import video.peach.android.player.clampSeekPosition
+import video.peach.android.player.nextResizeMode
+import video.peach.android.player.resizeModeLabel
 import video.peach.android.player.resolveStreamPlanMime
 import video.peach.android.player.shouldAutoRecoverPlayback
 import video.peach.android.player.shouldFlushOnPlayWhenReadyChange
@@ -194,5 +198,19 @@ class PlaybackSeekResilienceTest {
                 usedExternalTicket = true
             )
         )
+    }
+
+    @Test fun pipAspectRatioClampsToSystemBoundsAndResizeModeCycles() {
+        assertEquals(100 to 239, clampPipAspectRatio(100, 400))
+        assertEquals(239 to 100, clampPipAspectRatio(1000, 100))
+        assertEquals(1920 to 1080, clampPipAspectRatio(1920, 1080))
+        assertEquals(1 to 1, clampPipAspectRatio(0, -5))
+
+        assertEquals(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, nextResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT))
+        assertEquals(AspectRatioFrameLayout.RESIZE_MODE_FILL, nextResizeMode(AspectRatioFrameLayout.RESIZE_MODE_ZOOM))
+        assertEquals(AspectRatioFrameLayout.RESIZE_MODE_FIT, nextResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FILL))
+        assertTrue(resizeModeLabel(AspectRatioFrameLayout.RESIZE_MODE_FIT).contains("Fit"))
+        assertTrue(resizeModeLabel(AspectRatioFrameLayout.RESIZE_MODE_ZOOM).contains("Crop"))
+        assertTrue(resizeModeLabel(AspectRatioFrameLayout.RESIZE_MODE_FILL).contains("Fill"))
     }
 }

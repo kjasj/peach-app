@@ -15,7 +15,7 @@ import org.junit.*
 import org.junit.Assert.*
 import video.peach.android.data.ServerProfile
 import video.peach.android.player.PlaybackViewModel
-import video.peach.android.ui.CoverTransform
+import video.peach.android.ui.common.CoverTransform
 
 class ClientFixesTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()

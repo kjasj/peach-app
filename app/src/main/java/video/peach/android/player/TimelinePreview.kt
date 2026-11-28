@@ -15,7 +15,7 @@ import coil.transform.Transformation
 import org.json.JSONObject
 import video.peach.android.data.PeachClient
 import video.peach.android.data.text
-import video.peach.android.ui.LocalPeachImages
+import video.peach.android.ui.common.LocalPeachImages
 
 private class SpriteFrame(private val index: Int, private val columns: Int, private val rows: Int) : Transformation {
     override val cacheKey = "peach-timeline:$index:$columns:$rows"
