@@ -46,7 +46,7 @@ import kotlin.math.min
             body.put("box", JSONObject().put("x0", minOf(x(a.x), x(b.x))).put("x1", maxOf(x(a.x), x(b.x))).put("y0", minOf(y(a.y), y(b.y))).put("y1", maxOf(y(a.y), y(b.y))))
         }
         busy = true
-        scope.launch { runCatching { client.post("/api/cover-crop", body) }.onSuccess { onClose() }.onFailure { error = it.localizedMessage }; busy = false }
+        scope.launch { runCatching { client.post(ApiRoutes.COVER_CROP, body) }.onSuccess { onClose() }.onFailure { error = it.localizedMessage }; busy = false }
     }
     AlertDialog(onDismissRequest = { if (!busy) onClose() }, title = { Text("封面取景 · $code") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

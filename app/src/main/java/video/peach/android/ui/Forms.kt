@@ -45,7 +45,7 @@ import video.peach.android.data.*
             if (endpoint.destructive) Text("此操作会修改服务器数据或文件，请先确认预览结果和操作范围。", color = MaterialTheme.colorScheme.error)
             if (fields.isEmpty()) Text("确认后将在当前服务器执行此操作。")
             for (field in fields) {
-                if (field.key == "provider" && endpoint.path == "/api/follow/credential") {
+                if (field.key == "provider" && endpoint.path == ApiRoutes.FOLLOW_CREDENTIAL) {
                     Text("凭据来源", style = MaterialTheme.typography.titleSmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         credentialGuides.filterValues { it.isNotEmpty() }.forEach { (provider, keys) ->

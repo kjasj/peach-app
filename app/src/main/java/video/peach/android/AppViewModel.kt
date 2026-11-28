@@ -60,7 +60,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application), Ap
                 client = candidate
                 history.clear()
                 organizePreview = null
-                mutable.update { it.copy(connected = profile, profiles = profiles, busy = false, error = null, item = null, actionResult = null, query = emptyMap(), page = "/api/items", group = "library", section = "home", payload = null, loadedCount = 0, nextOffset = null, canGoBack = false) }
+                mutable.update { it.copy(connected = profile, profiles = profiles, busy = false, error = null, item = null, actionResult = null, query = emptyMap(), page = ApiRoutes.ITEMS, group = "library", section = "home", payload = null, loadedCount = 0, nextOffset = null, canGoBack = false) }
                 refresh()
             } catch (error: Exception) {
                 if (error is CancellationException) throw error

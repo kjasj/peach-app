@@ -91,6 +91,10 @@ class ArchitectureGuardTest {
         val hiddenSets = byRel.filterValues { it.readText().contains("val hidden = setOf(") }.keys
         assertEquals(setOf("data/Presentation.kt"), hiddenSets)
 
+        val allowedRouteFiles = setOf("data/ApiRoutes.kt", "data/Protocol.kt", "data/Presentation.kt", "data/AppNavigation.kt")
+        val rawRouteFiles = byRel.filterValues { it.readText().contains("\"/api/") }.keys - allowedRouteFiles
+        assertTrue("Unexpected raw /api/ route literals in: $rawRouteFiles", rawRouteFiles.isEmpty())
+
         val prefKeyOwners = byRel.filterValues { file ->
             val text = file.readText()
             listOf("\"fixedSpeed\"", "\"fastSeek\"", "\"resizeMode\"", "\"subtitleSize\"", "\"subtitleColor\"", "\"subtitleBackground\"", "\"subtitleEdge\"", "\"subtitleFont\"")
