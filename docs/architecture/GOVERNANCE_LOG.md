@@ -1,0 +1,31 @@
+# Architecture Governance Log
+
+## Baseline Metrics (Round 0)
+- **Worktree**: `.worktrees/arch-governance` on branch `refactor/architecture-governance` (base commit `f090750`)
+- **Production Kotlin files**: 22 files (`app/src/main/java/video/peach/android/`)
+  - `ui/Screens.kt`: 877 lines
+  - `player/PlaybackViewModel.kt`: 737 lines
+  - `player/PlayerPanel.kt`: 337 lines
+  - `ui/BusinessPanels.kt`: 307 lines
+  - `AppViewModel.kt`: 260 lines
+  - `MainActivity.kt`: 255 lines
+  - `ui/Forms.kt`: 209 lines
+  - `ui/Components.kt`: 191 lines
+  - `data/PeachClient.kt`: 166 lines
+  - `data/Protocol.kt`: 125 lines
+- **Unit tests**: 7 test classes (`CatalogPagingTest`, `FollowProjectionTest`, `GestureMachineTest`, `PeachClientTest`, `PlaybackSeekResilienceTest`, `PresentationTest`, `RegressionFixesTest`)
+- **Android Lint**: 0 errors (baseline run verified)
+
+## Optimization Task Pool (任务池)
+
+| Round | Scope | Status | Notes |
+|---|---|---|---|
+| Round 0 | Isolated worktree, baseline verification, architecture docs & ADRs | `done` | Baseline: 33 unit tests pass, lintDebug 0 errors |
+| Round 1 | Data layer Single Source of Truth (`JsonRecords`, `ApiRoutes`, `Presentation`/`Labels`, `Artwork`, `CatalogPaging`, typed `Preferences`, `AppContainer`, `fixedSpeed` dual-writer fix) | `in_progress` | Phase 1 |
+| Round 2 | Deep `PeachClient` (remove Retrofit/`PeachTransport`) & `CatalogRepository` extraction | `pending` | Phase 1 |
+| Round 3 | `player` decomposition (`StreamResolver`, `WatchSessionTracker`, `SubtitleManager`, `AudioTrackCatalog`, `PlaybackGestureView`, `PlayerPanel` split) | `pending` | Phase 2 |
+| Round 4 | `ui.common` extraction + `ui/Screens.kt` & `MainActivity.kt` decomposition + dead code cleanup | `pending` | Phase 2 |
+| Round 5 | `ArchitectureGuardTest`, final verification, Release APK + Lint check | `pending` | Phase 2 |
+
+## Pending Confirmations (待确认事项)
+- None at Round 0. Any breaking or product-level questions encountered will be logged here.
