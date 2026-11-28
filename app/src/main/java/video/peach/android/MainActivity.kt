@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.launch
 import video.peach.android.player.*
 import video.peach.android.ui.*
+import video.peach.android.data.AppNavigation
 import video.peach.android.data.displayName
 import video.peach.android.data.readBounded
 import org.json.JSONObject
@@ -121,8 +122,13 @@ class MainActivity : ComponentActivity() {
     override fun onStop() { app.background(); if (!isInPictureInPictureMode) playback.background(); super.onStop() }
 }
 
-private data class Destination(val key: String, val title: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
-private val destinations = listOf(Destination("home", "首页", Icons.Rounded.VideoLibrary), Destination("follow", "关注", Icons.Rounded.Subscriptions), Destination("jav", "JAV", Icons.Rounded.Movie), Destination("manage", "管理", Icons.Rounded.Dashboard))
+private fun sectionIcon(key: String) = when (key) {
+    "home" -> Icons.Rounded.VideoLibrary
+    "follow" -> Icons.Rounded.Subscriptions
+    "jav" -> Icons.Rounded.Movie
+    "manage" -> Icons.Rounded.Dashboard
+    else -> Icons.Rounded.FolderOpen
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun PeachApp(vm: AppViewModel, state: ScreenState, playback: PlaybackViewModel, playing: PlayingState, onPip: () -> Unit, onPlayerBounds: (android.graphics.Rect) -> Unit = {}) {
@@ -137,7 +143,7 @@ private val destinations = listOf(Destination("home", "首页", Icons.Rounded.Vi
     }
     val snackbar = remember { SnackbarHostState() }
     val start: (JSONObject) -> Unit = { row -> vm.client?.let { playback.open(it, row, state.fixedSpeed, state.boost) } }
-    LaunchedEffect(playing.speed) { if (playing.item != null && playing.speed != state.fixedSpeed) vm.preferences(speed = playing.speed) }
+    LaunchedEffect(playing.speed) { if (playing.item != null) vm.syncFixedSpeed(playing.speed) }
     BackHandler(playing.item != null || state.item != null || state.canGoBack) {
         when {
             playing.full -> playback.full(false)
@@ -181,12 +187,16 @@ private val destinations = listOf(Destination("home", "首页", Icons.Rounded.Vi
             })
         }, bottomBar = {
             if (!wide) NavigationBar {
-                destinations.forEach { target -> NavigationBarItem(selected = state.section == target.key, onClick = { vm.select(target.key) }, icon = { Icon(target.icon, target.title) }, label = { Text(target.title) }) }
+                AppNavigation.bottomBarSections.forEach { target ->
+                    NavigationBarItem(selected = state.section == target.key, onClick = { vm.select(target.key) }, icon = { Icon(sectionIcon(target.key), target.title) }, label = { Text(target.title) })
+                }
             }
         }) { padding ->
             Row(Modifier.padding(padding)) {
                 if (wide) NavigationRail {
-                    destinations.forEach { target -> NavigationRailItem(selected = state.section == target.key, onClick = { vm.select(target.key) }, icon = { Icon(target.icon, target.title) }, label = { Text(target.title) }) }
+                    AppNavigation.bottomBarSections.forEach { target ->
+                        NavigationRailItem(selected = state.section == target.key, onClick = { vm.select(target.key) }, icon = { Icon(sectionIcon(target.key), target.title) }, label = { Text(target.title) })
+                    }
                 }
                 if (wide && state.item != null) Box(Modifier.weight(1f)) {
                     catalogMemory.SaveableStateProvider(catalogKey) { CatalogScreen(vm, state, playback) }

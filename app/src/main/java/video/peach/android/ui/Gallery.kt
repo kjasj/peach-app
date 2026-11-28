@@ -36,7 +36,7 @@ fun galleryImages(record: JSONObject): List<Pair<String, String>> {
             if (path.startsWith("/") || path.startsWith("http")) images.add(path to "图片 ${index + 1}")
         }
     }
-    if (images.isEmpty() && record.text("media_kind") == "image") images.add("/follow-image?id=${record.text("id")}" to titleOf(record))
+    if (images.isEmpty() && record.text("media_kind") == "image") images.add("${ApiRoutes.FOLLOW_IMAGE}?id=${record.text("id")}" to record.displayTitle())
     return images.distinctBy { it.first }
 }
 

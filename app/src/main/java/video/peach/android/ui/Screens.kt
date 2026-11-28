@@ -112,18 +112,11 @@ import video.peach.android.player.PlaybackViewModel
     val endpoint = vm.registry.get(state.page)
     val actions = vm.registry.actions(state.page)
 
-    val rows = remember(payload) { primaryRows(payload, state.page) }
-    val isCatalog = state.page in listOf(
-        "/api/items", "/api/related", "/api/tops", "/api/parts", "/api/editions",
-        "/api/jav/discoveries", "/api/follow", "/api/feeds/discoveries",
-        "/api/playlist", "/api/wants", "/api/duplicates", "/api/quality-goals"
-    )
-    val isIndex = state.page in listOf("/api/index", "/api/follow/authors")
-    val isScrollable = (isCatalog || isIndex) && rows.isNotEmpty()
-    val supportsBatch = state.page in setOf(
-        "/api/items", "/api/tops", "/api/related", "/api/parts", "/api/editions",
-        "/api/wants", "/api/duplicates", "/api/quality-goals", "/api/playlist"
-    )
+    val rows = remember(payload, state.page) { CatalogPaging.primaryRows(payload, state.page) }
+    val pageLayout = ApiRoutes.classifyPage(state.page, state.query)
+    val isIndex = pageLayout == PageLayout.INDEX_GRID
+    val isScrollable = (pageLayout == PageLayout.CATALOG_GRID || isIndex) && rows.isNotEmpty()
+    val supportsBatch = state.page in ApiRoutes.batchSupportedPages
     val batchCandidateIds = remember(rows, supportsBatch) {
         if (!supportsBatch) emptyMap()
         else buildMap {
@@ -215,24 +208,24 @@ import video.peach.android.player.PlaybackViewModel
             headerContent()
             EmptyState(retry = { vm.refresh() })
         }
-    } else if (payload != null && state.page == "/api/tasks") {
+    } else if (payload != null && pageLayout == PageLayout.TASKS) {
         Column(Modifier.fillMaxSize()) {
             headerContent()
             TasksContent(payload, vm, Modifier.weight(1f))
         }
-    } else if (payload != null && state.page == "/api/playlists") {
+    } else if (payload != null && pageLayout == PageLayout.PLAYLISTS) {
         Column(Modifier.fillMaxSize()) {
             headerContent()
             PlaylistsContent(payload, vm, Modifier.weight(1f))
         }
-    } else if (payload != null && state.page == "/api/downloads") {
+    } else if (payload != null && pageLayout == PageLayout.DOWNLOADS) {
         Column(Modifier.fillMaxSize()) {
             headerContent()
             DownloadsContent(payload, vm, Modifier.weight(1f)) {
-                vm.registry.post("/api/downloads")?.let { chosen = it to null }
+                vm.registry.post(ApiRoutes.DOWNLOADS)?.let { chosen = it to null }
             }
         }
-    } else if (payload != null && state.page == "/api/follow" && state.query["summary"] == "1") {
+    } else if (payload != null && pageLayout == PageLayout.FOLLOW_SOURCES) {
         Column(Modifier.fillMaxSize()) {
             headerContent()
             FollowSources(payload, vm, Modifier.weight(1f)) { selectedRecord = it }
@@ -266,7 +259,7 @@ import video.peach.android.player.PlaybackViewModel
             ) {
                 items(
                     items = rows,
-                    key = { row -> catalogItemKey(row, isIndex) },
+                    key = { row -> CatalogPaging.itemKey(row, isIndex) },
                     contentType = { if (isIndex) "index_card" else "media_card" }
                 ) { row ->
                     if (isIndex) IndexCard(row, if (state.page == "/api/follow/authors") "creators" else state.query["kind"].orEmpty(), vm)
@@ -632,39 +625,22 @@ private fun CatalogHeader(
             }
         }
 
-        val chips: List<Triple<String, () -> Unit, Boolean>> = when (state.section) {
-            "jav" -> listOf(
-                Triple("全部馆藏", { vm.navigate("/api/items", mapOf("jav" to "1"), section = "jav") }, state.page == "/api/items"),
-                Triple("发现", { vm.navigate("/api/jav/discoveries", emptyMap(), section = "jav") }, state.page == "/api/jav/discoveries"),
-                Triple("想要", { vm.navigate("/api/wants", emptyMap(), section = "jav") }, state.page == "/api/wants")
-            )
-            "follow" -> listOf(
-                Triple("动态", { vm.navigate("/api/follow", emptyMap(), section = "follow") }, state.page == "/api/follow" && state.query["summary"] != "1"),
-                Triple("创作者", { vm.navigate("/api/follow/authors", emptyMap(), section = "follow") }, state.page == "/api/follow/authors"),
-                Triple("来源与分组", { vm.navigate("/api/follow", mapOf("summary" to "1"), section = "follow") }, state.page == "/api/follow" && state.query["summary"] == "1"),
-                Triple("采集计划", { vm.navigate("/api/follow/schedule", emptyMap(), section = "follow") }, state.page == "/api/follow/schedule")
-            )
-            "home", "performers", "tags", "studios", "flagged" -> listOf(
-                Triple("全部", { vm.select("home") }, state.section == "home"),
-                Triple("艺人", { vm.select("performers") }, state.section == "performers"),
-                Triple("标签", { vm.select("tags") }, state.section == "tags"),
-                Triple("厂牌", { vm.select("studios") }, state.section == "studios"),
-                Triple("已标记", { vm.select("flagged") }, state.section == "flagged")
-            )
-            else -> emptyList()
-        }
+        val subTabs = ApiRoutes.sectionSubTabs(state.section)
 
-        if (chips.isNotEmpty()) {
+        if (subTabs.isNotEmpty()) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                items(chips, key = { it.first }, contentType = { "sub_chip" }) { (label, onClick, selected) ->
+                items(subTabs, key = { it.label }, contentType = { "sub_chip" }) { tab ->
                     FilterChip(
-                        selected = selected,
-                        onClick = onClick,
-                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        selected = ApiRoutes.isSubTabSelected(tab, state.section, state.page, state.query),
+                        onClick = {
+                            if (tab.isSectionSelect) vm.select(tab.section)
+                            else vm.navigate(tab.path, tab.query, section = tab.section)
+                        },
+                        label = { Text(tab.label, style = MaterialTheme.typography.labelMedium) },
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.height(30.dp)
                     )
@@ -728,29 +704,6 @@ private fun CatalogHeader(
     }
 }
 
-private fun catalogItemKey(row: JSONObject, isIndex: Boolean): String {
-    val prefix = if (isIndex) "idx" else "media"
-    val id = row.text("id", "entity_id", "release_key", "k", "canonical_name", "name", "code", "path")
-    return if (id.isNotBlank()) "$prefix:$id" else "$prefix:${row.hashCode()}"
-}
-
-fun primaryRows(payload: JSONObject?, page: String): List<JSONObject> {
-    if (payload == null) return emptyList()
-    val primary = payload.optJSONArray("items")?.objects().orEmpty()
-    val list = if (primary.isNotEmpty()) {
-        if (page == "/api/follow") primary.map { JSONObject(it.toString()).put("_follow", true) } else primary
-    } else if (page == "/api/follow") {
-        payload.optJSONArray("groups")?.objects().orEmpty().flatMap { group ->
-            val members = listOfNotNull(group.optJSONObject("primary")) +
-                group.optJSONArray("variants")?.objects().orEmpty() + group.optJSONArray("duplicates")?.objects().orEmpty()
-            members.distinctBy { it.text("id") }.map { JSONObject(it.toString()).put("_follow", true).put("_release_key", group.text("release_key")) }
-        }
-    } else {
-        payload.optJSONArray("rows")?.objects().orEmpty()
-    }
-    return list.distinctBy { it.text("id", "entity_id", "release_key", "k", "canonical_name", "name", "code", "path").ifBlank { it.toString() } }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun FeatureSheet(vm: AppViewModel, group: String, onClose: () -> Unit, onSelect: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
@@ -775,10 +728,10 @@ fun primaryRows(payload: JSONObject?, page: String): List<JSONObject> {
 @Composable fun RecordSheet(record: JSONObject, client: PeachClient?, actions: List<Endpoint>, onClose: () -> Unit, onAction: (Endpoint) -> Unit, onPlay: (JSONObject) -> Unit, onAddPlaylist: ((Any) -> Unit)? = null) {
     ModalBottomSheet(onDismissRequest = onClose) {
         Column(Modifier.fillMaxWidth().heightIn(max = 650.dp).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(titleOf(record), style = MaterialTheme.typography.titleLarge)
+            Text(record.displayTitle(), style = MaterialTheme.typography.titleLarge)
             if (record.has("id") && (record.has("location") || record.optBoolean("_follow"))) Button(onClick = { onPlay(record) }, Modifier.fillMaxWidth()) { Icon(Icons.Rounded.PlayArrow, null); Text(if (record.text("media_kind") == "image") "查看图片集" else "播放") }
             val recordId = record.idOrNull()
-            if (onAddPlaylist != null && recordId != null && record.has("location") && record.optString("location") != "online") {
+            if (onAddPlaylist != null && recordId != null && record.isLocalAsset()) {
                 OutlinedButton(onClick = { onAddPlaylist(recordId) }, Modifier.fillMaxWidth()) {
                     Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null)
                     Spacer(Modifier.width(6.dp))
@@ -812,9 +765,9 @@ fun primaryRows(payload: JSONObject?, page: String): List<JSONObject> {
     var externalBusy by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) { IconButton(onClick = { playback.close(); vm.closeItem() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回馆藏") }; Text("作品详情", style = MaterialTheme.typography.titleMedium) }
-        PeachImage(vm.client, imageOf(item), titleOf(item), Modifier.fillMaxWidth().aspectRatio(if (Artwork.official(item) && item.flag("is_jav")) .75f else 1.7f), scale = androidx.compose.ui.layout.ContentScale.Fit, cover = item.takeIf(Artwork::official))
+        PeachImage(vm.client, Artwork.imagePath(item), item.displayTitle(), Modifier.fillMaxWidth().aspectRatio(if (Artwork.official(item) && item.flag("is_jav")) .75f else 1.7f), scale = androidx.compose.ui.layout.ContentScale.Fit, cover = item.takeIf(Artwork::official))
         Text(item.text("code"), color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelLarge)
-        Text(titleOf(item), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(item.displayTitle(), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         if (state.error != null) Notice(state.error, true)
         Button(onClick = { onPlay(item) }, Modifier.fillMaxWidth().height(50.dp)) { Icon(Icons.Rounded.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("开始播放") }
         if (item.optString("location") != "online") OutlinedButton(onClick = {
@@ -834,7 +787,7 @@ fun primaryRows(payload: JSONObject?, page: String): List<JSONObject> {
             AssistChip(onClick = { vm.registry.post("/api/watch-later")?.let { vm.send(it, JSONObject().put("id", itemId)) { result -> val updated = JSONObject(item.toString()).put("watch_later", result.optBoolean("watch_later")); vm.openItem(updated) } } }, label = { Text(if (item.flag("watch_later")) "移出稍后看" else "稍后看") }, leadingIcon = { Icon(Icons.Rounded.BookmarkBorder, null, Modifier.size(18.dp)) })
             AssistChip(onClick = { vm.registry.post("/api/preference")?.let { vm.send(it, JSONObject().put("id", itemId).put("liked", !item.flag("liked"))) { vm.openItem(item) } } }, label = { Text(if (item.flag("liked")) "取消喜欢" else "喜欢") }, leadingIcon = { Icon(Icons.Rounded.FavoriteBorder, null, Modifier.size(18.dp)) })
             AssistChip(onClick = { vm.registry.post("/api/feedback")?.let { vm.send(it, JSONObject().put("kind", "seen").put("id", itemId)) { vm.openItem(item) } } }, label = { Text("标记看过") }, leadingIcon = { Icon(Icons.Rounded.CheckCircle, null, Modifier.size(18.dp)) })
-            if (item.idOrNull() != null && item.optString("location") != "online") {
+            if (item.idOrNull() != null && item.isLocalAsset()) {
                 AssistChip(onClick = { showAddPlaylist = true }, label = { Text("加入列表") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null, Modifier.size(18.dp)) })
             }
             AssistChip(onClick = { vm.navigate("/api/editions", mapOf("id" to item.text("id"))) }, label = { Text("版本") })

@@ -8,7 +8,7 @@ import video.peach.android.data.Artwork
 
 /** 框按原图比例投影到缩略图，避免把封底当作正封。 */
 class CoverTransform(private val item: JSONObject) : Transformation {
-    override val cacheKey = "peach-cover-v1:${item.optJSONObject("poster_box")}:${item.optJSONObject("cover_frame")}:${item.optString("title")}" 
+    override val cacheKey = Artwork.coverCacheKey(item)
     override suspend fun transform(input: Bitmap, size: Size): Bitmap {
         val box = Artwork.window(item, input.width.toFloat() / input.height) ?: return input
         val left = (box.left * input.width).toInt().coerceIn(0, input.width - 1)

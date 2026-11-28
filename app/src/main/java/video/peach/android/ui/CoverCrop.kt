@@ -15,7 +15,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import org.json.JSONObject
+import video.peach.android.data.ApiRoutes
 import video.peach.android.data.PeachClient
+import video.peach.android.data.urlEncodeComponent
 import kotlinx.coroutines.launch
 import kotlin.math.min
 
@@ -49,7 +51,7 @@ import kotlin.math.min
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("在封面上拖动框选正封区域。原始图片保持不变。", style = MaterialTheme.typography.bodySmall)
             Box(Modifier.fillMaxWidth().height(280.dp)) {
-                AsyncImage(model = client.resolve("/cover?code=" + java.net.URLEncoder.encode(code, "UTF-8")), imageLoader = loader, contentDescription = "原始封面", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(), onSuccess = { result -> width = result.result.drawable.intrinsicWidth.coerceAtLeast(1); height = result.result.drawable.intrinsicHeight.coerceAtLeast(1) })
+                AsyncImage(model = client.resolve("${ApiRoutes.COVER}?code=" + urlEncodeComponent(code)), imageLoader = loader, contentDescription = "原始封面", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(), onSuccess = { result -> width = result.result.drawable.intrinsicWidth.coerceAtLeast(1); height = result.result.drawable.intrinsicHeight.coerceAtLeast(1) })
                 Canvas(Modifier.fillMaxSize().pointerInput(Unit) { detectDragGestures(onDragStart = { start = it; end = it }, onDrag = { change, _ -> end = change.position; change.consume() }) }) {
                     canvas = size
                     val a = start; val b = end

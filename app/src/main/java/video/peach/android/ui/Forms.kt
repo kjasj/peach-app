@@ -43,7 +43,7 @@ import video.peach.android.data.*
     }
     AlertDialog(onDismissRequest = { if (!busy) onClose() }, title = { Text(endpoint.title) }, text = {
         Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (seed != null) Text(titleOf(seed), style = MaterialTheme.typography.labelLarge)
+            if (seed != null) Text(seed.displayTitle(), style = MaterialTheme.typography.labelLarge)
             if (endpoint.destructive) Text("此操作会修改服务器数据或文件，请先确认预览结果和操作范围。", color = MaterialTheme.colorScheme.error)
             if (fields.isEmpty()) Text("确认后将在当前服务器执行此操作。")
             for (field in fields) {

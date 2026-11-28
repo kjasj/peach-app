@@ -1,21 +1,35 @@
 package video.peach.android.data
 
 import org.json.JSONObject
-import java.net.URLEncoder
 
-/** 与网页 coverUrl 一致，使用刮削封面及服务端内容版本。 */
+/** 与网页 coverUrl 一致，使用刮削封面及服务端内容版本；统一封面路径、比例与缓存键计算。 */
 object Artwork {
     fun official(item: JSONObject) = item.flag("has_cover") && item.text("cover_key", "code").isNotBlank()
-    private fun encoded(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
     fun path(item: JSONObject): String {
         if (official(item)) {
-            val version = item.text("cover_version").takeIf(String::isNotBlank)?.let { "&v=${encoded(it)}" }.orEmpty()
-            return "/cover?code=${encoded(item.text("cover_key", "code"))}&thumb=1$version"
+            val version = item.text("cover_version").takeIf(String::isNotBlank)?.let { "&v=${urlEncodeComponent(it)}" }.orEmpty()
+            return "${ApiRoutes.COVER}?code=${urlEncodeComponent(item.text("cover_key", "code"))}&thumb=1$version"
         }
         item.text("follow_thumb_url", "thumb_url").takeIf { it.startsWith("/") || it.startsWith("https://") || it.startsWith("http://") }?.let { return it }
-        return if (item.flag("_follow")) "/follow-cover?id=${item.text("id")}" else "/poster?id=${item.text("id")}&c=4"
+        return if (item.flag("_follow")) "${ApiRoutes.FOLLOW_COVER}?id=${item.text("id")}" else "${ApiRoutes.POSTER}?id=${item.text("id")}&c=4"
     }
+
+    fun imagePath(item: JSONObject): String {
+        if (official(item)) return path(item)
+        for (key in listOf("thumb", "thumbnail", "cover", "poster", "image", "avatar", "thumb_url", "cover_url")) {
+            val value = item.opt(key)
+            if (value is String && (value.startsWith("/") || value.startsWith("http"))) return value
+            if (value is JSONObject) value.text("src", "url").takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return path(item)
+    }
+
+    fun coverCacheKey(item: JSONObject): String =
+        "peach-cover-v1:${item.optJSONObject("poster_box")}:${item.optJSONObject("cover_frame")}:${item.optString("title")}"
+
     data class Window(val left: Float, val top: Float, val right: Float, val bottom: Float)
+
     fun aspect(item: JSONObject): Float {
         if (official(item)) {
             val box = item.optJSONObject("poster_box")
@@ -30,6 +44,7 @@ object Artwork {
         val height = item.optDouble("height", 0.0)
         return if (width > 0 && height > 0 && (width / height).isFinite()) (width / height).toFloat() else 16f / 9f
     }
+
     fun window(item: JSONObject, aspect: Float): Window? {
         val box = item.optJSONObject("poster_box")
         val dimensions = box?.optJSONArray("px")

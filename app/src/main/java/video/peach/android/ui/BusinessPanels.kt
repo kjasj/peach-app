@@ -89,7 +89,7 @@ import video.peach.android.data.*
 
 @Composable fun PlaylistsContent(payload: JSONObject, vm: AppViewModel, modifier: Modifier = Modifier) {
     val rows = (payload.optJSONArray("playlists") ?: payload.optJSONArray("items") ?: payload.optJSONArray("rows"))?.objects().orEmpty()
-    val endpoint = vm.registry.post("/api/playlist") ?: Endpoint("/api/playlist", "POST", "播放列表管理", "library", emptyList())
+    val endpoint = vm.registry.postOrFallback(ApiRoutes.PLAYLIST, "播放列表管理", "library")
     var createOpen by remember { mutableStateOf(false) }
     var createName by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<JSONObject?>(null) }
@@ -125,10 +125,10 @@ import video.peach.android.data.*
             ) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(titleOf(row), style = MaterialTheme.typography.titleMedium)
+                        Text(row.displayTitle(), style = MaterialTheme.typography.titleMedium)
                         Text("$count 部作品", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    IconButton(onClick = { renameTarget = row; renameText = titleOf(row) }) {
+                    IconButton(onClick = { renameTarget = row; renameText = row.displayTitle() }) {
                         Icon(Icons.Rounded.Edit, "重命名")
                     }
                     IconButton(onClick = { deleteTarget = row }) {
@@ -178,7 +178,7 @@ import video.peach.android.data.*
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
             title = { Text("删除播放列表") },
-            text = { Text("确认删除“${titleOf(target)}”？此操作不会删除列表内的视频文件。") },
+            text = { Text("确认删除“${target.displayTitle()}”？此操作不会删除列表内的视频文件。") },
             confirmButton = {
                 Button(onClick = {
                     val id = target.idOrNull() ?: return@Button
@@ -195,7 +195,7 @@ import video.peach.android.data.*
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var newName by remember { mutableStateOf("") }
-    val endpoint = vm.registry.post("/api/playlist") ?: Endpoint("/api/playlist", "POST", "播放列表管理", "library", emptyList())
+    val endpoint = vm.registry.postOrFallback(ApiRoutes.PLAYLIST, "播放列表管理", "library")
 
     LaunchedEffect(client) {
         if (client == null) { loading = false; return@LaunchedEffect }
@@ -223,7 +223,7 @@ import video.peach.android.data.*
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(titleOf(row), Modifier.weight(1f))
+                            Text(row.displayTitle(), Modifier.weight(1f))
                             Text("${row.optInt("count", row.optInt("items_count", 0))}", style = MaterialTheme.typography.labelSmall)
                         }
                     }
@@ -249,8 +249,8 @@ import video.peach.android.data.*
 
 @Composable fun DownloadsContent(payload: JSONObject, vm: AppViewModel, modifier: Modifier = Modifier, onNewDownload: () -> Unit) {
     val rows = (payload.optJSONArray("downloads") ?: payload.optJSONArray("items") ?: payload.optJSONArray("rows"))?.objects().orEmpty()
-    val cancelEndpoint = vm.registry.post("/api/downloads/cancel") ?: Endpoint("/api/downloads/cancel", "POST", "取消下载", "manage", emptyList())
-    val postprocessEndpoint = vm.registry.post("/api/downloads/postprocess") ?: Endpoint("/api/downloads/postprocess", "POST", "重新后处理", "manage", emptyList())
+    val cancelEndpoint = vm.registry.postOrFallback(ApiRoutes.DOWNLOADS_CANCEL, "取消下载", "manage")
+    val postprocessEndpoint = vm.registry.postOrFallback(ApiRoutes.DOWNLOADS_POSTPROCESS, "重新后处理", "manage")
 
     LazyColumn(modifier, contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "downloads_toolbar", contentType = "toolbar") {

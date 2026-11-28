@@ -29,16 +29,11 @@ data class ScreenState(
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
-        val POLLING_PAGES = setOf(
-            "/api/tasks", "/api/downloads", "/api/follow/check", "/api/library-processing",
-            "/api/thumbnail-jobs", "/api/scraping/cover", "/api/follow/resolve", "/api/links/prune",
-            "/api/taste/refresh", "/api/resource-sync/apply", "/api/media-repair", "/api/organize",
-            "/api/media-processing"
-        )
+        val POLLING_PAGES = ApiRoutes.pollingPages
     }
     private data class RefreshComputation(val merged: JSONObject, val next: Int?, val count: Int, val cacheJson: String?)
-    private val app = application as PeachApplication
-    val registry = ProtocolRegistry(app)
+    private val app = application as AppContainer
+    val registry = ProtocolRegistry(application)
     private val mutable = MutableStateFlow(ScreenState())
     val state = mutable.asStateFlow()
     var client: PeachClient? = null
@@ -51,9 +46,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             val profiles = app.preferences.servers()
-            mutable.update { it.copy(ready = true, profiles = profiles, theme = app.preferences.get("theme", "system"), boost = app.preferences.get("boost", "2").toFloatOrNull() ?: 2f, fixedSpeed = app.preferences.get("fixedSpeed", "1").toFloatOrNull() ?: 1f) }
-            val active = app.preferences.get("active")
-            profiles.firstOrNull { it.id == active }?.let { connect(it, null) }
+            val prefs = app.preferences.readAppPreferences()
+            mutable.update {
+                it.copy(
+                    ready = true,
+                    profiles = profiles,
+                    theme = prefs.theme,
+                    boost = prefs.boost,
+                    fixedSpeed = prefs.fixedSpeed
+                )
+            }
+            profiles.firstOrNull { it.id == prefs.activeServerId }?.let { connect(it, null) }
         }
     }
     fun connect(profile: ServerProfile, password: String?) {
@@ -63,10 +66,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         loading = viewModelScope.launch {
             try {
                 val candidate = PeachClient(profile, app.secrets)
-                candidate.get("/healthz")
-                if (password != null) candidate.login(password) else candidate.get("/api/libraries")
+                candidate.get(ApiRoutes.HEALTHZ)
+                if (password != null) candidate.login(password) else candidate.get(ApiRoutes.LIBRARIES)
                 val profiles = mutable.value.profiles.filterNot { it.id == profile.id } + profile
-                app.preferences.saveServers(profiles); app.preferences.put("active", profile.id)
+                app.preferences.saveServers(profiles); app.preferences.setActiveServer(profile.id)
                 client = candidate
                 history.clear()
                 organizePreview = null
@@ -86,11 +89,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun forget(profile: ServerProfile) {
         if (mutable.value.writing) { error("正在提交服务器操作，请完成后移除连接"); return }
         viewModelScope.launch {
-        if (mutable.value.connected?.id == profile.id) disconnect()
-        app.secrets.write("cookies:${profile.id}", "")
-        app.database.dao().clear(profile.id)
-        val profiles = mutable.value.profiles.filterNot { it.id == profile.id }
-        app.preferences.saveServers(profiles); mutable.update { it.copy(profiles = profiles) }
+            if (mutable.value.connected?.id == profile.id) disconnect()
+            app.secrets.write("cookies:${profile.id}", "")
+            app.database.dao().clear(profile.id)
+            app.database.dao().clearPositions(profile.id)
+            val profiles = mutable.value.profiles.filterNot { it.id == profile.id }
+            app.preferences.saveServers(profiles); mutable.update { it.copy(profiles = profiles) }
         }
     }
     fun disconnect() {
@@ -98,7 +102,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         loading?.cancel(); polling?.cancel(); detailLoading?.cancel(); client = null; organizePreview = null
         history.clear()
         mutable.update { it.copy(connected = null, payload = null, item = null, actionResult = null, busy = false, error = null, canGoBack = false) }
-        viewModelScope.launch { app.preferences.put("active", "") }
+        viewModelScope.launch { app.preferences.setActiveServer("") }
     }
     fun logout() {
         if (mutable.value.writing) { error("正在提交服务器操作，请完成后退出登录"); return }
@@ -253,8 +257,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun foreground() { if (client != null && mutable.value.payload != null) refresh() }
     fun error(text: String) { mutable.update { it.copy(error = text) } }
     fun toggleWall() { mutable.update { it.copy(wall = !it.wall) } }
+    fun syncFixedSpeed(speed: Float) {
+        if (mutable.value.fixedSpeed != speed) {
+            mutable.update { it.copy(fixedSpeed = speed) }
+        }
+    }
     fun preferences(theme: String = mutable.value.theme, boost: Float = mutable.value.boost, speed: Float = mutable.value.fixedSpeed) {
+        val current = mutable.value
         mutable.update { it.copy(theme = theme, boost = boost, fixedSpeed = speed) }
-        viewModelScope.launch { app.preferences.put("theme", theme); app.preferences.put("boost", boost.toString()); app.preferences.put("fixedSpeed", speed.toString()) }
+        viewModelScope.launch {
+            if (theme != current.theme) app.preferences.setTheme(theme)
+            if (boost != current.boost) app.preferences.setBoost(boost)
+            if (speed != current.fixedSpeed) app.preferences.setFixedSpeed(speed)
+        }
     }
 }

@@ -39,6 +39,9 @@ import org.json.JSONObject
 import video.peach.android.data.objects
 import video.peach.android.data.text
 import video.peach.android.data.displayName
+import video.peach.android.data.displayTitle
+import video.peach.android.data.formatClock
+import video.peach.android.data.isFollowRecord
 import video.peach.android.data.readBounded
 import video.peach.android.ui.*
 import kotlin.math.abs
@@ -102,7 +105,7 @@ class PlaybackGestureView(context: Context) : View(context) {
                             GestureMachine.Mode.SEEK -> {
                                 val span = (vm.state.value.duration / 4).coerceIn(30000, 300000)
                                 previewPosition = (startPosition + (dx / width.coerceAtLeast(1) * span).toLong()).coerceIn(0, vm.state.value.duration.coerceAtLeast(startPosition))
-                                onHint("${clock(previewPosition)} / ${clock(vm.state.value.duration)}")
+                                onHint("${formatClock(previewPosition)} / ${formatClock(vm.state.value.duration)}")
                             }
                             GestureMachine.Mode.BRIGHTNESS -> {
                                 val value = (brightness - dy / height.coerceAtLeast(1)).coerceIn(.02f, 1f)
@@ -215,7 +218,7 @@ class PlaybackGestureView(context: Context) : View(context) {
             Column(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .25f)).padding(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { if (state.full) vm.full(false) else vm.close() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "关闭或返回播放器", tint = Color.White) }
-                    Text(state.item?.let(::titleOf).orEmpty(), Modifier.weight(1f), color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                    Text(state.item?.displayTitle().orEmpty(), Modifier.weight(1f), color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelLarge)
                     IconButton(onClick = { vm.mini(!state.mini) }) { Icon(if (state.mini) Icons.Rounded.OpenInFull else Icons.Rounded.PictureInPictureAlt, "应用内小窗", tint = Color.White) }
                     IconButton(onClick = { settings = true }) { Icon(Icons.Rounded.Settings, "播放设置", tint = Color.White) }
                 }
@@ -227,7 +230,7 @@ class PlaybackGestureView(context: Context) : View(context) {
                 }
                 Spacer(Modifier.weight(1f))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(clock((slider?.toLong() ?: state.position)), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                    Text(formatClock((slider?.toLong() ?: state.position)), color = Color.White, style = MaterialTheme.typography.labelSmall)
                     Slider(
                         value = slider ?: state.position.toFloat().coerceAtMost(state.duration.toFloat().coerceAtLeast(1f)),
                         onValueChange = { slider = it },
@@ -240,7 +243,7 @@ class PlaybackGestureView(context: Context) : View(context) {
                         modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                         colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = .3f))
                     )
-                    Text(clock(state.duration), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                    Text(formatClock(state.duration), color = Color.White, style = MaterialTheme.typography.labelSmall)
                 }
                 if (!state.mini) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = vm::lock) { Icon(Icons.Rounded.LockOpen, "锁定手势", tint = Color.White) }
@@ -286,7 +289,7 @@ class PlaybackGestureView(context: Context) : View(context) {
                     }
                 }
             }
-            if (state.item?.let { !vm.isFollow(it) } == true) {
+            if (state.item?.let { !it.isFollowRecord() } == true) {
                 if (state.direct) {
                     OutlinedButton(onClick = { vm.compatibility(); settings = false }, Modifier.fillMaxWidth()) { Text("切换 HLS 转码兼容播放") }
                 } else {
@@ -308,7 +311,7 @@ class PlaybackGestureView(context: Context) : View(context) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) {
             Text("版本与分卷", style = MaterialTheme.typography.titleLarge)
             if (state.editions.isEmpty() && state.parts.isEmpty()) Text("当前作品没有其他版本或分卷。", Modifier.padding(vertical = 24.dp))
-            (state.editions + state.parts).distinctBy { it.text("id") }.forEach { row -> TextButton(onClick = { menu = null; onSwitch(row) }, Modifier.fillMaxWidth()) { Text(titleOf(row)) } }
+            (state.editions + state.parts).distinctBy { it.text("id") }.forEach { row -> TextButton(onClick = { menu = null; onSwitch(row) }, Modifier.fillMaxWidth()) { Text(row.displayTitle()) } }
         }
     }
 }

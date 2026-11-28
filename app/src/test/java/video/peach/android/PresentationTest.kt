@@ -15,7 +15,7 @@ class PresentationTest {
     @Test fun scrapedArtworkWinsOverVideoThumbnailAndUsesVersion() {
         val item = JSONObject("""{"id":1,"has_cover":true,"is_jav":true,"code":"TEST-001","cover_key":"TEST-001 蓝光","cover_version":"42","thumb_url":"/poster?id=1&c=4"}""")
         assertEquals("/cover?code=TEST-001%20%E8%93%9D%E5%85%89&thumb=1&v=42", Artwork.path(item))
-        assertEquals(Artwork.path(item), video.peach.android.ui.imageOf(item))
+        assertEquals(Artwork.path(item), Artwork.imagePath(item))
     }
     @Test fun manualPosterBoxIsProjectedAndStaleGeometryIsIgnored() {
         val item = JSONObject("""{"poster_box":{"x0":1000,"y0":100,"x1":1900,"y1":1400,"px":[2000,1500],"method":"manual"}}""")

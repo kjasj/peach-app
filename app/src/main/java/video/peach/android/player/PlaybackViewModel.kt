@@ -28,7 +28,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
-import video.peach.android.PeachApplication
 import video.peach.android.data.*
 import java.io.File
 import java.util.UUID
@@ -120,7 +119,8 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         const val MAX_AUTO_RECOVERIES = 2
         const val SEEK_COALESCE_MS = 180L
     }
-    private val app = application as PeachApplication
+    private val context = application
+    private val app = application as AppContainer
     private val mutable = MutableStateFlow(PlayingState())
     val state = mutable.asStateFlow()
     var player: ExoPlayer? = null
@@ -212,7 +212,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                 return super.getRetryDelayMsFor(loadErrorInfo)
             }
         }
-        val sourceFactory = DefaultMediaSourceFactory(DefaultDataSource.Factory(app, OkHttpDataSource.Factory(client.mediaHttp)))
+        val sourceFactory = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, OkHttpDataSource.Factory(client.mediaHttp)))
             .setLoadErrorHandlingPolicy(retryPolicy)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -224,7 +224,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
             .setPrioritizeTimeOverSizeThresholds(true)
             .setBackBuffer(10_000, true)
             .build()
-        val exo = ExoPlayer.Builder(app, DefaultRenderersFactory(app).setEnableDecoderFallback(true))
+        val exo = ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
             .setLoadControl(loadControl)
             .setMediaSourceFactory(sourceFactory)
             .build()
@@ -232,7 +232,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         exo.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         exo.setHandleAudioBecomingNoisy(true)
         player = exo
-        mediaSession = MediaSession.Builder(app, exo).build()
+        mediaSession = MediaSession.Builder(context, exo).build()
         exo.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 mutable.update { it.copy(playing = isPlaying) }
@@ -340,15 +340,19 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         })
         load = viewModelScope.launch {
             try {
-                val isFastSeek = app.preferences.get("fastSeek", "true") == "true"
-                val savedResize = app.preferences.get("resizeMode", "0").toIntOrNull() ?: AspectRatioFrameLayout.RESIZE_MODE_FIT
-                exo.setSeekParameters(if (isFastSeek) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT)
-                mutable.update { it.copy(fastSeek = isFastSeek, resizeMode = savedResize,
-                    subtitleSize = app.preferences.get("subtitleSize", "22").toFloatOrNull() ?: 22f,
-                    subtitleColor = app.preferences.get("subtitleColor", "-1").toIntOrNull() ?: -1,
-                    subtitleBackground = app.preferences.get("subtitleBackground", "-1728053248").toIntOrNull() ?: 0x99000000.toInt(),
-                    subtitleEdge = app.preferences.get("subtitleEdge", "1").toIntOrNull() ?: 1,
-                    subtitleFont = app.preferences.get("subtitleFont", "sans-serif")) }
+                val prefs = app.preferences.readPlaybackPreferences()
+                exo.setSeekParameters(if (prefs.fastSeek) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT)
+                mutable.update {
+                    it.copy(
+                        fastSeek = prefs.fastSeek,
+                        resizeMode = prefs.resizeMode,
+                        subtitleSize = prefs.subtitleSize,
+                        subtitleColor = prefs.subtitleColor,
+                        subtitleBackground = prefs.subtitleBackground,
+                        subtitleEdge = prefs.subtitleEdge,
+                        subtitleFont = prefs.subtitleFont
+                    )
+                }
                 val follow = isFollow(item)
                 val id = identity(item)
                 var isDirect = false
@@ -452,11 +456,11 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     }
     private fun buildMediaItem(item: JSONObject, subtitles: List<MediaItem.SubtitleConfiguration>): MediaItem = MediaItem.Builder().setUri(mediaUri)
         .setMimeType(mime).setMediaId(identity(item)).setSubtitleConfigurations(subtitles)
-        .setMediaMetadata(MediaMetadata.Builder().setTitle(item.text("catalog_title", "title", "name", "code")).build()).build()
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(item.displayTitle()).build()).build()
     private fun edition(item: JSONObject) = item.text("version_id", "edition_id", "id") + mediaParameter(item)
     private fun mediaParameter(item: JSONObject) = if (item.has("_media_index")) "&media=${item.optInt("_media_index")}" else ""
-    fun isFollow(item: JSONObject) = item.optBoolean("_follow") || item.text("follow_item_id").isNotBlank() || item.optString("location") == "online"
-    fun identity(item: JSONObject) = if (isFollow(item)) item.text("follow_item_id", "id") else item.text("id")
+    fun isFollow(item: JSONObject) = item.isFollowRecord()
+    fun identity(item: JSONObject) = item.mediaIdentity()
     private fun resumePositionForReopen(): Long =
         pendingSeekPosition
             ?: lastTargetPosition.takeIf { it > 0 }
@@ -498,7 +502,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                         value
                     }
                 }
-                val dir = File(app.cacheDir, "subtitles").apply { mkdirs() }
+                val dir = File(app.appCacheDir, "subtitles").apply { mkdirs() }
                 val file = withContext(Dispatchers.IO) {
                     File(dir, "subtitle-${UUID.randomUUID()}.vtt").apply { writeText(text) }
                 }
@@ -547,12 +551,12 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         releaseGesture()
         player?.setPlaybackSpeed(value)
         mutable.update { it.copy(speed = value) }
-        viewModelScope.launch { app.preferences.put("fixedSpeed", value.toString()) }
+        viewModelScope.launch { app.preferences.setFixedSpeed(value) }
     }
     fun setFastSeek(enabled: Boolean) {
         player?.setSeekParameters(if (enabled) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT)
         mutable.update { it.copy(fastSeek = enabled) }
-        viewModelScope.launch { app.preferences.put("fastSeek", enabled.toString()) }
+        viewModelScope.launch { app.preferences.setFastSeek(enabled) }
     }
     fun toggle() { player?.let { if (it.isPlaying) it.pause() else it.play() } }
     fun seek(value: Long) {
@@ -600,7 +604,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     fun background() { releaseGesture(); if (!mutable.value.pip) player?.pause() }
     fun subtitleStyle(size: Float = mutable.value.subtitleSize, color: Int = mutable.value.subtitleColor, background: Int = mutable.value.subtitleBackground, edge: Int = mutable.value.subtitleEdge, font: String = mutable.value.subtitleFont) {
         mutable.update { it.copy(subtitleSize = size, subtitleColor = color, subtitleBackground = background, subtitleEdge = edge, subtitleFont = font) }
-        viewModelScope.launch { app.preferences.put("subtitleSize", size.toString()); app.preferences.put("subtitleColor", color.toString()); app.preferences.put("subtitleBackground", background.toString()); app.preferences.put("subtitleEdge", edge.toString()); app.preferences.put("subtitleFont", font) }
+        viewModelScope.launch { app.preferences.setSubtitleStyle(size, color, background, edge, font) }
     }
     fun cycleResizeMode(): String {
         val next = when (mutable.value.resizeMode) {
@@ -609,12 +613,12 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
             else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
         }
         mutable.update { it.copy(resizeMode = next) }
-        viewModelScope.launch { app.preferences.put("resizeMode", next.toString()) }
+        viewModelScope.launch { app.preferences.setResizeMode(next) }
         return resizeModeLabel(next)
     }
     fun setResizeMode(mode: Int) {
         mutable.update { it.copy(resizeMode = mode) }
-        viewModelScope.launch { app.preferences.put("resizeMode", mode.toString()) }
+        viewModelScope.launch { app.preferences.setResizeMode(mode) }
     }
     fun resizeModeLabel(mode: Int = mutable.value.resizeMode): String = when (mode) {
         AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "裁剪铺满 (Crop)"
@@ -704,7 +708,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     private fun cleanupSubtitleCache() {
         val tracked = tempSubtitleFiles.toList()
         tempSubtitleFiles.clear()
-        val dir = File(app.cacheDir, "subtitles")
+        val dir = File(app.appCacheDir, "subtitles")
         app.outgoing.launch {
             tracked.forEach { runCatching { it.delete() } }
             val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000

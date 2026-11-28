@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -56,7 +55,7 @@ val LocalPeachImages = staticCompositionLocalOf<ImageLoader?> { null }
     val shared = LocalPeachImages.current
     val loader = shared ?: remember(client) { ImageLoader.Builder(context).apply { client?.let { okHttpClient(it.readHttp) } }.build() }
     val uri = remember(client, path) { runCatching { client?.resolve(path) }.getOrNull() }
-    val coverKey = if (cover != null) "${cover.optJSONObject("poster_box")}:${cover.optJSONObject("cover_frame")}:${cover.optString("title")}" else null
+    val coverKey = cover?.let(Artwork::coverCacheKey)
     val request = remember(context, uri, coverKey) {
         ImageRequest.Builder(context).data(uri).apply {
             if (cover != null) { allowHardware(false); transformations(CoverTransform(cover)) }
@@ -74,24 +73,13 @@ val LocalPeachImages = staticCompositionLocalOf<ImageLoader?> { null }
     }
 }
 
-fun titleOf(item: JSONObject) = item.text("catalog_title", "title", "name", "canonical_name", "author", "code", "label").ifBlank { "未命名" }
-fun imageOf(item: JSONObject): String {
-    if (Artwork.official(item)) return Artwork.path(item)
-    for (key in listOf("thumb", "thumbnail", "cover", "poster", "image", "avatar", "thumb_url", "cover_url")) {
-        val value = item.opt(key)
-        if (value is String && (value.startsWith("/") || value.startsWith("http"))) return value
-        if (value is JSONObject) value.text("src", "url").takeIf { it.isNotBlank() }?.let { return it }
-    }
-    return Artwork.path(item)
-}
-
 @Composable fun MediaCard(item: JSONObject, client: PeachClient?, modifier: Modifier = Modifier, selected: Boolean? = null, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
-    val path = imageOf(item)
+    val path = Artwork.imagePath(item)
     val official = Artwork.official(item)
     var aspect by rememberSaveable(client?.profile?.id, path, item.optJSONObject("poster_box")?.toString()) { mutableFloatStateOf(Artwork.aspect(item)) }
     Column(modifier.testTag("media-card-${item.text("id")}").clip(RoundedCornerShape(14.dp)).combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
         Box {
-            PeachImage(client, path, titleOf(item), Modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(12.dp)), scale = ContentScale.Fit, cover = item.takeIf { official }, onAspect = { aspect = it })
+            PeachImage(client, path, item.displayTitle(), Modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(12.dp)), scale = ContentScale.Fit, cover = item.takeIf { official }, onAspect = { aspect = it })
             if (selected != null) {
                 Surface(
                     shape = CircleShape,
@@ -107,18 +95,13 @@ fun imageOf(item: JSONObject): String {
                 }
             }
             if (item.optDouble("duration", 0.0) > 0) Surface(color = androidx.compose.ui.graphics.Color.Black.copy(alpha = .7f), shape = RoundedCornerShape(5.dp), modifier = Modifier.align(Alignment.BottomEnd).padding(7.dp)) {
-                Text(clock((item.optDouble("duration") * 1000).toLong()), Modifier.padding(horizontal = 5.dp, vertical = 2.dp), color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.labelSmall)
+                Text(formatClock((item.optDouble("duration") * 1000).toLong()), Modifier.padding(horizontal = 5.dp, vertical = 2.dp), color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.labelSmall)
             }
         }
-        Text(titleOf(item), Modifier.padding(top = 9.dp, start = 2.dp, end = 2.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(item.displayTitle(), Modifier.padding(top = 9.dp, start = 2.dp, end = 2.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         val subtitle = listOf(item.text("code"), item.text("creator", "author", "studio")).filter { it.isNotBlank() }.joinToString(" · ")
         if (subtitle.isNotBlank()) Text(subtitle, Modifier.padding(top = 4.dp, bottom = 10.dp, start = 2.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
-}
-
-fun clock(milliseconds: Long): String {
-    val seconds = milliseconds.coerceAtLeast(0) / 1000
-    return if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60) else "%d:%02d".format(seconds / 60, seconds % 60)
 }
 
 /** JSON 契约转换成原生信息行，敏感字段不在只读概览中回显。 */
@@ -128,8 +111,7 @@ fun clock(milliseconds: Long): String {
         val uri = value.toUri()
         if (uri.scheme in listOf("http", "https")) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
     }
-    val hidden = setOf("token", "cookie", "password", "authorization", "secret", "credentials", "field_owners", "metadata_json", "mutation_revision")
-    val entries = record.values().filter { !it.first.startsWith("_") && it.first !in hidden && it.first !in Presentation.hidden && Labels.known(it.first) && it.second != JSONObject.NULL }
+    val entries = record.values().filter { !it.first.startsWith("_") && it.first !in Presentation.hidden && Labels.known(it.first) && it.second != JSONObject.NULL }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         entries.forEach { (key, value) ->
             when (value) {
@@ -179,7 +161,7 @@ fun clock(milliseconds: Long): String {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Row(Modifier.fillMaxWidth().clickable { if (onClick != null && record.text("id").isNotBlank()) onClick(record) else expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(record.text("task_label").ifBlank { titleOf(record).takeUnless { it == "未命名" } ?: record.text("message").ifBlank { "记录" } }, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(record.text("task_label").ifBlank { record.displayTitle().takeUnless { it == "未命名" } ?: record.text("message").ifBlank { "记录" } }, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val subtitle = listOf(Presentation.value("status", record.text("status")), record.text("provider_label", "message", "note")).filter { it.isNotBlank() }.joinToString(" · ")
                     if (subtitle.isNotBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                 }

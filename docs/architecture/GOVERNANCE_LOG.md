@@ -21,8 +21,8 @@
 | Round | Scope | Status | Notes |
 |---|---|---|---|
 | Round 0 | Isolated worktree, baseline verification, architecture docs & ADRs | `done` | Baseline: 33 unit tests pass, lintDebug 0 errors |
-| Round 1 | Data layer Single Source of Truth (`JsonRecords`, `ApiRoutes`, `Presentation`/`Labels`, `Artwork`, `CatalogPaging`, typed `Preferences`, `AppContainer`, `fixedSpeed` dual-writer fix) | `in_progress` | Phase 1 |
-| Round 2 | Deep `PeachClient` (remove Retrofit/`PeachTransport`) & `CatalogRepository` extraction | `pending` | Phase 1 |
+| Round 1 | Data layer Single Source of Truth (`JsonRecords`, `ApiRoutes`, `Presentation`/`Labels`, `Artwork`, `CatalogPaging`, typed `Preferences`, `AppContainer`, `fixedSpeed` dual-writer fix) | `done` | Unified JSON/route/presentation/artwork/preference registries; eliminated `Protocol <-> Presentation` cycle & `fixedSpeed` dual write; added `DataSingleSourceTest` |
+| Round 2 | Deep `PeachClient` (remove Retrofit/`PeachTransport`) & `CatalogRepository` extraction | `in_progress` | Phase 1 |
 | Round 3 | `player` decomposition (`StreamResolver`, `WatchSessionTracker`, `SubtitleManager`, `AudioTrackCatalog`, `PlaybackGestureView`, `PlayerPanel` split) | `pending` | Phase 2 |
 | Round 4 | `ui.common` extraction + `ui/Screens.kt` & `MainActivity.kt` decomposition + dead code cleanup | `pending` | Phase 2 |
 | Round 5 | `ArchitectureGuardTest`, final verification, Release APK + Lint check | `pending` | Phase 2 |

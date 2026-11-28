@@ -124,7 +124,7 @@ class PeachClient(val profile: ServerProfile, secrets: SessionStorage) {
         get("/api/libraries")
     }
     suspend fun importHistory(name: String, bytes: ByteArray): JSONObject = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url(resolve("/api/taste/import")).post(bytes.toRequestBody("application/octet-stream".toMediaType())).header("X-Peach-Filename", java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")).build()
+        val request = Request.Builder().url(resolve(ApiRoutes.TASTE_IMPORT)).post(bytes.toRequestBody("application/octet-stream".toMediaType())).header("X-Peach-Filename", urlEncodeComponent(name)).build()
         val (code, bodyText) = http.newCall(request).execute().use { response -> response.code to response.body?.string().orEmpty() }
         withContext(Dispatchers.Default) { decodeText(code, bodyText) }
     }
