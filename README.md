@@ -61,9 +61,11 @@ adb shell am instrument -w -e peachFixture true -e peachBase http://127.0.0.1:18
 
 ## 项目结构
 
-- `data/`：协议目录、认证、Keystore、DataStore、Room 与每服务器网络上下文。
-- `ui/`：主题、连接、馆藏、详情、图片查看、裁剪与结构化操作表单。
-- `player/`：Media3 会话、观看计时、字幕、时间轴及单一手势状态机。
-- `tools/`：只读协议提取、隔离合成夹具和验收脚本。
+- `data/`：协议目录、路由/布局权威定义、JSON 语义与封面解析、认证、Keystore、类型化 DataStore、Room 与 `CatalogRepository`。
+- `ui/common/`：主题与共享设计系统组件（图片加载器、封面卡片、空/错误态、记录视图、可折叠顶栏容器）。
+- `ui/`：连接、馆藏、详情、图片查看、裁剪、业务面板与结构化操作表单（通过 `AppActions` 与业务解耦）。
+- `player/`：Media3 会话、流协商（`StreamResolver`）、观看上报（`WatchSessionTracker`）、字幕管理、播放策略及单一手势状态机。
+- `tools/`：只读协议提取、隔离合成夹具、APK 打包和验收脚本。
+- `docs/architecture/`：架构地图、架构决策记录（ADR）与治理日志。
 
-来源：[peach-mitao/peach](https://github.com/peach-mitao/peach)。沿用其品牌资源与协议，遵守仓库 AGPL-3.0 许可证。第三方依赖按各自许可证使用（AndroidX Apache-2.0、OkHttp/Retrofit Apache-2.0、Coil Apache-2.0、Kotlin Apache-2.0）。无埋点服务、无内置真实账号凭据。
+来源：[peach-mitao/peach](https://github.com/peach-mitao/peach)。沿用其品牌资源与协议，遵守仓库 AGPL-3.0 许可证。第三方依赖按各自许可证使用（AndroidX Apache-2.0、OkHttp Apache-2.0、Coil Apache-2.0、Kotlin Apache-2.0）。无埋点服务、无内置真实账号凭据。
