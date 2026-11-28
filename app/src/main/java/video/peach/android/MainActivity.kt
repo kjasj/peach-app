@@ -10,9 +10,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -39,6 +42,7 @@ import video.peach.android.player.clampPipAspectRatio
 import video.peach.android.ui.*
 import video.peach.android.ui.common.LocalPeachImages
 import video.peach.android.ui.common.Notice
+import video.peach.android.ui.common.PeachColors
 import video.peach.android.ui.common.PeachTheme
 import video.peach.android.ui.common.RecordView
 import video.peach.android.ui.common.createPeachImageLoader
@@ -168,16 +172,21 @@ fun PeachApp(vm: AppViewModel, state: ScreenState, playback: PlaybackViewModel, 
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
             topBar = {
+                val connected = state.connected!!
+                val insecure = connected.url.startsWith("http://")
+                val dotColor = if (insecure) MaterialTheme.colorScheme.error else PeachColors.Success
                 TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Peach", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(8.dp))
+                            Box(Modifier.size(7.dp).background(dotColor, CircleShape))
                             Spacer(Modifier.width(6.dp))
-                            val securitySuffix = if (state.connected!!.url.startsWith("http://")) " · 未加密" else ""
                             Text(
-                                "· " + state.connected!!.name + securitySuffix,
+                                connected.name + if (insecure) " · 未加密" else "",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (securitySuffix.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (insecure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -195,7 +204,7 @@ fun PeachApp(vm: AppViewModel, state: ScreenState, playback: PlaybackViewModel, 
                 )
             },
             bottomBar = {
-                if (!wide) NavigationBar {
+                if (!wide) NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                     AppNavigation.bottomBarSections.forEach { target ->
                         NavigationBarItem(selected = state.section == target.key, onClick = { vm.select(target.key) }, icon = { Icon(sectionIcon(target.key), target.title) }, label = { Text(target.title) })
                     }
@@ -203,7 +212,7 @@ fun PeachApp(vm: AppViewModel, state: ScreenState, playback: PlaybackViewModel, 
             }
         ) { padding ->
             Row(Modifier.padding(padding)) {
-                if (wide) NavigationRail {
+                if (wide) NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                     AppNavigation.bottomBarSections.forEach { target ->
                         NavigationRailItem(selected = state.section == target.key, onClick = { vm.select(target.key) }, icon = { Icon(sectionIcon(target.key), target.title) }, label = { Text(target.title) })
                     }
@@ -221,13 +230,27 @@ fun PeachApp(vm: AppViewModel, state: ScreenState, playback: PlaybackViewModel, 
                 }
             }
         }
-        if (playing.item != null && playing.mini) Column(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = if (wide) 16.dp else 96.dp).width(276.dp).background(MaterialTheme.colorScheme.surface)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("正在播放", Modifier.weight(1f).padding(start = 12.dp), style = MaterialTheme.typography.labelMedium)
-                IconButton(onClick = { playback.mini(false) }) { Icon(Icons.Rounded.OpenInFull, "展开播放器") }
-                IconButton(onClick = playback::close) { Icon(Icons.Rounded.Close, "关闭小窗") }
+        if (playing.item != null && playing.mini) {
+            Surface(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = if (wide) 16.dp else 96.dp).width(276.dp),
+                shape = RoundedCornerShape(16.dp),
+                shadowElevation = 10.dp,
+                tonalElevation = 4.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Column {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("正在播放", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium)
+                        IconButton(onClick = { playback.mini(false) }, modifier = Modifier.size(34.dp)) { Icon(Icons.Rounded.OpenInFull, "展开播放器", Modifier.size(18.dp)) }
+                        IconButton(onClick = playback::close, modifier = Modifier.size(34.dp)) { Icon(Icons.Rounded.Close, "关闭小窗", Modifier.size(18.dp)) }
+                    }
+                    PlayerPanel(playback, playing, Modifier.fillMaxWidth().aspectRatio(16f / 9f), onPip, start, onPlayerBounds)
+                }
             }
-            PlayerPanel(playback, playing, Modifier.fillMaxWidth().aspectRatio(16f / 9f), onPip, start, onPlayerBounds)
         }
     }
     if (connection) ModalBottomSheet(onDismissRequest = { connection = false }) { ConnectionScreen(vm, state) { connection = false } }
@@ -238,9 +261,9 @@ fun PeachApp(vm: AppViewModel, state: ScreenState, playback: PlaybackViewModel, 
         ModalBottomSheet(onDismissRequest = vm::dismissResult) {
             Column(Modifier.fillMaxWidth().heightIn(max = 650.dp).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("操作结果与预览", style = MaterialTheme.typography.headlineSmall)
-                Text("执行前请核对变化范围；服务器路径是电脑上的文件位置。", style = MaterialTheme.typography.bodySmall)
+                Text("执行前请核对变化范围；服务器路径是电脑上的文件位置。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 RecordView(result, vm.client)
-                Button(onClick = vm::dismissResult, Modifier.fillMaxWidth()) { Text("已查看，返回") }
+                Button(onClick = vm::dismissResult, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) { Text("已查看，返回") }
             }
         }
     }

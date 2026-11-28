@@ -4,8 +4,13 @@ import android.content.Context
 import android.graphics.Typeface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -14,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -147,55 +153,178 @@ fun PlayerPanel(
         }
         val badge = if (state.boost) "${state.boostSpeed}× 临时倍速" else hint
         if (badge.isNotEmpty()) {
-            Surface(color = Color.Black.copy(alpha = .7f), shape = RoundedCornerShape(8.dp), modifier = Modifier.align(Alignment.Center)) {
-                Text(badge, Modifier.padding(16.dp), color = Color.White)
+            Surface(
+                color = Color.Black.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                modifier = Modifier.align(Alignment.Center)
+            ) {
+                Text(
+                    badge,
+                    Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge
+                )
             }
         }
         if (state.locked && !state.pip) {
-            IconButton(
+            Surface(
                 onClick = vm::lock,
-                modifier = Modifier.align(Alignment.CenterStart).padding(12.dp).background(Color.Black.copy(alpha = .5f))
-            ) { Icon(Icons.Rounded.Lock, "解锁播放器", tint = Color.White) }
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.62f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                modifier = Modifier.align(Alignment.CenterStart).padding(12.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.Lock,
+                    contentDescription = "解锁播放器",
+                    tint = Color.White,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
         }
-        if (state.controls && !state.locked && !state.pip) {
-            Column(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .25f)).padding(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { if (state.full) vm.full(false) else vm.close() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "关闭或返回播放器", tint = Color.White) }
-                    Text(state.item?.displayTitle().orEmpty(), Modifier.weight(1f), color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelLarge)
-                    IconButton(onClick = { vm.mini(!state.mini) }) { Icon(if (state.mini) Icons.Rounded.OpenInFull else Icons.Rounded.PictureInPictureAlt, "应用内小窗", tint = Color.White) }
-                    IconButton(onClick = { settings = true }) { Icon(Icons.Rounded.Settings, "播放设置", tint = Color.White) }
-                }
-                Spacer(Modifier.weight(1f))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { interactionTick++; vm.seek(state.position - 10000) }) { Icon(Icons.Rounded.Replay10, "快退 10 秒", tint = Color.White) }
-                    IconButton(onClick = vm::toggle, Modifier.size(56.dp)) { Icon(if (state.playing) Icons.Rounded.PauseCircle else Icons.Rounded.PlayCircle, if (state.playing) "暂停" else "继续播放", Modifier.size(44.dp), tint = Color.White) }
-                    IconButton(onClick = { interactionTick++; vm.seek(state.position + 10000) }) { Icon(Icons.Rounded.Forward10, "快进 10 秒", tint = Color.White) }
-                }
-                Spacer(Modifier.weight(1f))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(formatClock(slider?.toLong() ?: state.position), color = Color.White, style = MaterialTheme.typography.labelSmall)
-                    Slider(
-                        value = slider ?: state.position.toFloat().coerceAtMost(state.duration.toFloat().coerceAtLeast(1f)),
-                        onValueChange = { slider = it },
-                        onValueChangeFinished = {
-                            interactionTick++
-                            slider?.let { vm.seek(it.toLong()) }
-                            slider = null
-                        },
-                        valueRange = 0f..state.duration.toFloat().coerceAtLeast(1f),
-                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = .3f))
+        AnimatedVisibility(
+            visible = state.controls && !state.locked && !state.pip,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)))
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { if (state.full) vm.full(false) else vm.close() }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "关闭或返回播放器", tint = Color.White)
+                    }
+                    Text(
+                        state.item?.displayTitle().orEmpty(),
+                        Modifier.weight(1f),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelLarge
                     )
-                    Text(formatClock(state.duration), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                    IconButton(onClick = { vm.mini(!state.mini) }) {
+                        Icon(
+                            if (state.mini) Icons.Rounded.OpenInFull else Icons.Rounded.PictureInPictureAlt,
+                            "应用内小窗",
+                            tint = Color.White
+                        )
+                    }
+                    IconButton(onClick = { settings = true }) {
+                        Icon(Icons.Rounded.Settings, "播放设置", tint = Color.White)
+                    }
                 }
-                if (!state.mini) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = vm::lock) { Icon(Icons.Rounded.LockOpen, "锁定手势", tint = Color.White) }
-                        TextButton(onClick = { menu = "subtitles" }, Modifier.weight(1f)) { Text(state.subtitleLabel, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        TextButton(onClick = { menu = "versions" }) { Text("选集", color = Color.White) }
-                        IconButton(onClick = { hint = vm.cycleResizeMode() }) { Icon(Icons.Rounded.AspectRatio, "切换画面比例", tint = Color.White) }
-                        IconButton(onClick = onPip) { Icon(Icons.Rounded.PictureInPicture, "系统画中画", tint = Color.White) }
-                        IconButton(onClick = { vm.full(!state.full) }) { Icon(if (state.full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, "切换全屏", tint = Color.White) }
+                Spacer(Modifier.weight(1f))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { interactionTick++; vm.seek(state.position - 10000) }) {
+                        Icon(Icons.Rounded.Replay10, "快退 10 秒", tint = Color.White)
+                    }
+                    IconButton(onClick = vm::toggle, Modifier.size(56.dp)) {
+                        Icon(
+                            if (state.playing) Icons.Rounded.PauseCircle else Icons.Rounded.PlayCircle,
+                            if (state.playing) "暂停" else "继续播放",
+                            Modifier.size(46.dp),
+                            tint = Color.White
+                        )
+                    }
+                    IconButton(onClick = { interactionTick++; vm.seek(state.position + 10000) }) {
+                        Icon(Icons.Rounded.Forward10, "快进 10 秒", tint = Color.White)
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f))))
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    slider?.let { dragging ->
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.78f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                            modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 2.dp)
+                        ) {
+                            Text(
+                                "${formatClock(dragging.toLong())} / ${formatClock(state.duration)}",
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(formatClock(slider?.toLong() ?: state.position), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        Slider(
+                            value = slider ?: state.position.toFloat().coerceAtMost(state.duration.toFloat().coerceAtLeast(1f)),
+                            onValueChange = { slider = it },
+                            onValueChangeFinished = {
+                                interactionTick++
+                                slider?.let { vm.seek(it.toLong()) }
+                                slider = null
+                            },
+                            valueRange = 0f..state.duration.toFloat().coerceAtLeast(1f),
+                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color.White,
+                                activeTrackColor = MaterialTheme.colorScheme.primary,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.35f)
+                            )
+                        )
+                        Text(formatClock(state.duration), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                    }
+                    if (!state.mini) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            IconButton(onClick = vm::lock, modifier = Modifier.size(40.dp)) {
+                                Icon(Icons.Rounded.LockOpen, "锁定手势", tint = Color.White)
+                            }
+                            TextButton(
+                                onClick = { menu = "subtitles" },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 6.dp)
+                            ) {
+                                Text(state.subtitleLabel, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Surface(
+                                onClick = { settings = true },
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+                            ) {
+                                Text(
+                                    "${state.speed}×",
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                            TextButton(
+                                onClick = { menu = "versions" },
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) { Text("选集", color = Color.White) }
+                            IconButton(onClick = { hint = vm.cycleResizeMode() }, modifier = Modifier.size(40.dp)) {
+                                Icon(Icons.Rounded.AspectRatio, "切换画面比例", tint = Color.White)
+                            }
+                            IconButton(onClick = onPip, modifier = Modifier.size(40.dp)) {
+                                Icon(Icons.Rounded.PictureInPicture, "系统画中画", tint = Color.White)
+                            }
+                            IconButton(onClick = { vm.full(!state.full) }, modifier = Modifier.size(40.dp)) {
+                                Icon(if (state.full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, "切换全屏", tint = Color.White)
+                            }
+                        }
                     }
                 }
             }

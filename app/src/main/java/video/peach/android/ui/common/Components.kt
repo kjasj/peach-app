@@ -1,9 +1,19 @@
 package video.peach.android.ui.common
 
 import android.content.Intent
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -15,8 +25,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -24,6 +36,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,17 +48,46 @@ import org.json.JSONObject
 import video.peach.android.data.*
 
 @Composable
-fun Notice(text: String, error: Boolean = false, action: String? = null, onClick: () -> Unit = {}) {
+fun StatusPill(text: String, color: Color, modifier: Modifier = Modifier) {
     Surface(
-        color = if (error) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(12.dp),
+        color = color.copy(alpha = 0.14f),
+        contentColor = color,
+        shape = RoundedCornerShape(999.dp),
+        modifier = modifier
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
+}
+
+@Composable
+fun Notice(text: String, error: Boolean = false, action: String? = null, onClick: () -> Unit = {}) {
+    val bg = if (error) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f) else MaterialTheme.colorScheme.surfaceContainerHigh
+    val border = if (error) MaterialTheme.colorScheme.error.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outlineVariant
+    val tint = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+    Surface(
+        color = bg,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, border),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (error) Icons.Rounded.Info else Icons.Rounded.CloudOff, null, Modifier.size(20.dp))
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (error) Icons.Rounded.ErrorOutline else Icons.Rounded.Info, null, Modifier.size(18.dp), tint = tint)
             Spacer(Modifier.width(10.dp))
             Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-            if (action != null) TextButton(onClick = onClick) { Text(action) }
+            if (action != null) {
+                FilledTonalButton(
+                    onClick = onClick,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.height(30.dp)
+                ) { Text(action, style = MaterialTheme.typography.labelMedium) }
+            }
         }
     }
 }
@@ -53,10 +95,51 @@ fun Notice(text: String, error: Boolean = false, action: String? = null, onClick
 @Composable
 fun EmptyState(title: String = "这里还没有内容", message: String = "添加媒体或调整筛选后，内容就会出现在这里。", retry: (() -> Unit)? = null) {
     Column(Modifier.fillMaxWidth().padding(36.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(Icons.Rounded.VideoLibrary, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.outline)
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.size(72.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.VideoLibrary, null, Modifier.size(34.dp), tint = MaterialTheme.colorScheme.primary)
+            }
+        }
         Text(title, style = MaterialTheme.typography.titleMedium)
         Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        retry?.let { OutlinedButton(onClick = it) { Text("重新加载") } }
+        retry?.let { FilledTonalButton(onClick = it, shape = RoundedCornerShape(12.dp)) { Text("重新加载") } }
+    }
+}
+
+@Composable
+fun SkeletonCardGrid(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "skeleton")
+    val alpha by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.75f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label = "skeletonAlpha"
+    )
+    val ratios = listOf(1.5f, 0.72f, 1.33f, 0.75f, 1.6f, 0.8f)
+    LazyVerticalStaggeredGrid(
+        columns = StaggeredGridCells.Adaptive(148.dp),
+        contentPadding = PaddingValues(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalItemSpacing = 14.dp,
+        modifier = modifier.fillMaxSize()
+    ) {
+        items(6) { idx ->
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    Modifier.fillMaxWidth().aspectRatio(ratios[idx % ratios.size])
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = alpha))
+                )
+                Box(
+                    Modifier.fillMaxWidth(0.82f).height(14.dp).clip(RoundedCornerShape(4.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = alpha))
+                )
+                Box(
+                    Modifier.fillMaxWidth(0.45f).height(10.dp).clip(RoundedCornerShape(4.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = alpha * 0.8f))
+                )
+            }
+        }
     }
 }
 
@@ -70,9 +153,7 @@ fun CollapsibleHeaderBox(
     var headerHeightPx by remember { mutableFloatStateOf(with(density) { 72.dp.toPx() }) }
     var headerOffsetPx by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(resetKey) {
-        headerOffsetPx = 0f
-    }
+    LaunchedEffect(resetKey) { headerOffsetPx = 0f }
 
     val nestedScrollConnection = remember(headerHeightPx) {
         object : NestedScrollConnection {
@@ -90,13 +171,8 @@ fun CollapsibleHeaderBox(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .nestedScroll(nestedScrollConnection)
-    ) {
+    Box(Modifier.fillMaxSize().nestedScroll(nestedScrollConnection)) {
         content(with(density) { headerHeightPx.toDp() } + 6.dp) { headerOffsetPx = 0f }
-
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -108,11 +184,9 @@ fun CollapsibleHeaderBox(
                 }
                 .graphicsLayer { translationY = headerOffsetPx },
             color = MaterialTheme.colorScheme.background,
-            tonalElevation = if (headerOffsetPx < 0f && headerOffsetPx > -headerHeightPx) 3.dp else 0.dp,
+            tonalElevation = if (headerOffsetPx < 0f && headerOffsetPx > -headerHeightPx) 2.dp else 0.dp,
             shadowElevation = if (headerOffsetPx < 0f && headerOffsetPx > -headerHeightPx) 3.dp else 0.dp
-        ) {
-            header()
-        }
+        ) { header() }
     }
 }
 
@@ -125,35 +199,76 @@ fun MediaCard(
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     val path = Artwork.imagePath(item)
     val official = Artwork.official(item)
     var aspect by rememberSaveable(client?.profile?.id, path, item.optJSONObject("poster_box")?.toString()) { mutableFloatStateOf(Artwork.aspect(item)) }
-    Column(modifier.testTag("media-card-${item.text("id")}").clip(RoundedCornerShape(14.dp)).combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
-        Box {
-            PeachImage(client, path, item.displayTitle(), Modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(12.dp)), scale = ContentScale.Fit, cover = item.takeIf { official }, onAspect = { aspect = it })
+    val cardShape = RoundedCornerShape(14.dp)
+    val cardModifier = modifier
+        .testTag("media-card-${item.text("id")}")
+        .clip(cardShape)
+        .let { base -> if (selected == true) base.border(2.dp, MaterialTheme.colorScheme.primary, cardShape) else base }
+    Column(
+        cardModifier
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick?.let { cb -> { haptic.performHapticFeedback(HapticFeedbackType.LongPress); cb() } }
+            )
+    ) {
+        Box(Modifier.clip(RoundedCornerShape(12.dp))) {
+            PeachImage(client, path, item.displayTitle(), Modifier.fillMaxWidth().aspectRatio(aspect), scale = ContentScale.Fit, cover = item.takeIf { official }, onAspect = { aspect = it })
+            Box(
+                Modifier.fillMaxWidth().fillMaxHeight(0.32f).align(Alignment.BottomCenter)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))))
+            )
+            val liked = item.flag("liked")
+            val watchLater = item.flag("watch_later")
+            val rating = (item.opt("rating") as? Number)?.toInt() ?: (item.opt("user_rating") as? Number)?.toInt() ?: 0
+            if (liked || watchLater || rating > 0) {
+                Row(Modifier.align(Alignment.TopStart).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (liked) Surface(color = Color.Black.copy(alpha = 0.6f), shape = CircleShape) {
+                        Icon(Icons.Rounded.Favorite, null, Modifier.padding(4.dp).size(12.dp), tint = MaterialTheme.colorScheme.primary)
+                    }
+                    if (watchLater) Surface(color = Color.Black.copy(alpha = 0.6f), shape = CircleShape) {
+                        Icon(Icons.Rounded.Bookmark, null, Modifier.padding(4.dp).size(12.dp), tint = Color.White)
+                    }
+                    if (rating > 0) Surface(color = Color.Black.copy(alpha = 0.6f), shape = RoundedCornerShape(999.dp)) {
+                        Row(Modifier.padding(horizontal = 5.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Star, null, Modifier.size(11.dp), tint = PeachColors.StarGold)
+                            Text("$rating", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
             if (selected != null) {
                 Surface(
                     shape = CircleShape,
-                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+                    color = if (selected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.45f),
                     modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(26.dp)
                 ) {
                     Icon(
                         if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                         contentDescription = if (selected) "已选中" else "未选中",
-                        tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        tint = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White,
                         modifier = Modifier.padding(3.dp)
                     )
                 }
             }
             if (item.optDouble("duration", 0.0) > 0) {
-                Surface(color = Color.Black.copy(alpha = .7f), shape = RoundedCornerShape(5.dp), modifier = Modifier.align(Alignment.BottomEnd).padding(7.dp)) {
-                    Text(formatClock((item.optDouble("duration") * 1000).toLong()), Modifier.padding(horizontal = 5.dp, vertical = 2.dp), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                Surface(color = Color.Black.copy(alpha = .72f), shape = RoundedCornerShape(6.dp), modifier = Modifier.align(Alignment.BottomEnd).padding(7.dp)) {
+                    Text(formatClock((item.optDouble("duration") * 1000).toLong()), Modifier.padding(horizontal = 6.dp, vertical = 2.dp), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            val progress = item.optDouble("leave_ratio", 0.0).toFloat()
+            if (progress > 0.02f) {
+                Box(Modifier.fillMaxWidth().height(3.dp).align(Alignment.BottomStart).background(Color.White.copy(alpha = 0.28f))) {
+                    Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
                 }
             }
         }
-        Text(item.displayTitle(), Modifier.padding(top = 9.dp, start = 2.dp, end = 2.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(item.displayTitle(), Modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         val subtitle = listOf(item.text("code"), item.text("creator", "author", "studio")).filter { it.isNotBlank() }.joinToString(" · ")
-        if (subtitle.isNotBlank()) Text(subtitle, Modifier.padding(top = 4.dp, bottom = 10.dp, start = 2.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (subtitle.isNotBlank()) Text(subtitle, Modifier.padding(top = 3.dp, bottom = 8.dp, start = 4.dp, end = 4.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -171,7 +286,7 @@ fun RecordView(record: JSONObject, client: PeachClient?, depth: Int = 0, onRecor
             when (value) {
                 is JSONObject -> {
                     var expanded by remember(record, key) { mutableStateOf(depth == 0 && key in listOf("summary", "counts", "stats")) }
-                    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                         Column(Modifier.padding(12.dp)) {
                             Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
                                 Text(Labels.of(key), Modifier.weight(1f), fontWeight = FontWeight.Medium)
@@ -181,26 +296,24 @@ fun RecordView(record: JSONObject, client: PeachClient?, depth: Int = 0, onRecor
                         }
                     }
                 }
-                is JSONArray -> {
-                    if (value.length() > 0) {
-                        var expanded by remember(record, key) { mutableStateOf(depth < 1) }
-                        Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 6.dp)) {
-                            Text("${Labels.of(key)} · ${value.length()}", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                            Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, "展开${Labels.of(key)}")
-                        }
-                        if (expanded) for (index in 0 until value.length()) {
-                            val child = value.get(index)
-                            if (child is JSONObject) RecordCard(child, client, onRecord)
-                            else if (child.toString().startsWith("https://") || child.toString().startsWith("http://")) TextButton(onClick = { open(child.toString()) }) { Text("打开来源链接 ${index + 1}") }
-                            else Text(child.toString(), style = MaterialTheme.typography.bodyMedium)
-                        }
+                is JSONArray -> if (value.length() > 0) {
+                    var expanded by remember(record, key) { mutableStateOf(depth < 1) }
+                    Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${Labels.of(key)} · ${value.length()}", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, "展开${Labels.of(key)}")
+                    }
+                    if (expanded) for (index in 0 until value.length()) {
+                        val child = value.get(index)
+                        if (child is JSONObject) RecordCard(child, client, onRecord)
+                        else if (child.toString().startsWith("https://") || child.toString().startsWith("http://")) TextButton(onClick = { open(child.toString()) }) { Text("打开来源链接 ${index + 1}") }
+                        else Text(child.toString(), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
                 else -> if (key in setOf("url", "href", "where") && (value.toString().startsWith("http://") || value.toString().startsWith("https://"))) {
                     TextButton(onClick = { open(value.toString()) }) { Text("打开${Labels.of(key)}") }
                 } else if (key !in setOf("ok", "has_more") && value.toString().isNotBlank()) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(Labels.of(key), Modifier.widthIn(min = 64.dp, max = 116.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        Text(Labels.of(key), Modifier.widthIn(min = 68.dp, max = 118.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                         Text(Presentation.value(key, value), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -212,7 +325,7 @@ fun RecordView(record: JSONObject, client: PeachClient?, depth: Int = 0, onRecor
 @Composable
 fun RecordCard(record: JSONObject, client: PeachClient?, onClick: ((JSONObject) -> Unit)? = null) {
     var expanded by remember(record) { mutableStateOf(false) }
-    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface) {
+    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Row(Modifier.fillMaxWidth().clickable { if (onClick != null && record.text("id").isNotBlank()) onClick(record) else expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

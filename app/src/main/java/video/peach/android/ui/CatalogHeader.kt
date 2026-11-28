@@ -1,5 +1,13 @@
 package video.peach.android.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -15,6 +23,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -44,106 +55,132 @@ internal fun CatalogHeader(
 ) {
     val activeSearch = state.query["q"].orEmpty()
     var searchExpanded by remember(state.page, state.section) { mutableStateOf(search.isNotEmpty()) }
+    val hasActiveFilter = state.query.keys.any { it !in listOf("offset", "limit", "q") }
+    val focusRequester = remember { FocusRequester() }
 
     Column(modifier.fillMaxWidth()) {
-        if (searchExpanded) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.weight(1f).height(36.dp)
+        AnimatedContent(
+            targetState = searchExpanded,
+            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+            label = "header_search_transition"
+        ) { expanded ->
+            if (expanded) {
+                LaunchedEffect(searchExpanded) {
+                    if (searchExpanded) runCatching { focusRequester.requestFocus() }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.weight(1f).height(36.dp)
                     ) {
-                        Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        BasicTextField(
-                            value = search,
-                            onValueChange = onSearchChange,
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                            modifier = Modifier.weight(1f),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = {
-                                actions.applyQuery(state.query + ("q" to search) + ("offset" to "0"))
-                            }),
-                            decorationBox = { innerTextField ->
-                                if (search.isEmpty()) {
-                                    Text("搜索${endpoint?.title ?: "馆藏"}…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                innerTextField()
-                            }
-                        )
-                        if (search.isNotEmpty()) {
-                            IconButton(
-                                onClick = {
-                                    onSearchChange("")
-                                    if (activeSearch.isNotEmpty()) {
-                                        actions.applyQuery(state.query - "q" + ("offset" to "0"))
+                        Row(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            BasicTextField(
+                                value = search,
+                                onValueChange = onSearchChange,
+                                singleLine = true,
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                                modifier = Modifier.weight(1f).focusRequester(focusRequester),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = {
+                                    actions.applyQuery(state.query + ("q" to search) + ("offset" to "0"))
+                                }),
+                                decorationBox = { innerTextField ->
+                                    if (search.isEmpty()) {
+                                        Text("搜索${endpoint?.title ?: "馆藏"}…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                },
-                                modifier = Modifier.size(24.dp)
-                            ) { Icon(Icons.Rounded.Close, "清除", modifier = Modifier.size(16.dp)) }
+                                    innerTextField()
+                                }
+                            )
+                            if (search.isNotEmpty()) {
+                                IconButton(
+                                    onClick = {
+                                        onSearchChange("")
+                                        if (activeSearch.isNotEmpty()) {
+                                            actions.applyQuery(state.query - "q" + ("offset" to "0"))
+                                        }
+                                    },
+                                    modifier = Modifier.size(24.dp)
+                                ) { Icon(Icons.Rounded.Close, "清除", modifier = Modifier.size(16.dp)) }
+                            }
                         }
                     }
+                    IconButton(
+                        onClick = { searchExpanded = false; onSearchChange(activeSearch) },
+                        modifier = Modifier.size(36.dp)
+                    ) { Icon(Icons.Rounded.Close, "收起搜索", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
-                IconButton(
-                    onClick = { searchExpanded = false; onSearchChange(activeSearch) },
-                    modifier = Modifier.size(36.dp)
-                ) { Icon(Icons.Rounded.Close, "收起搜索", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    val title = if (state.page in listOf(ApiRoutes.INDEX, ApiRoutes.ITEMS)) AppNavigation.title(state.section) ?: endpoint?.title else endpoint?.title
-                    Text(
-                        text = title ?: "馆藏",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    payload?.takeIf { (it.has("items") || it.has("groups") || it.has("rows")) && state.query["summary"] != "1" }?.let {
-                        val total = (it.opt("total") as? Number)?.toInt()
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        val title = if (state.page in listOf(ApiRoutes.INDEX, ApiRoutes.ITEMS)) AppNavigation.title(state.section) ?: endpoint?.title else endpoint?.title
                         Text(
-                            text = if (total != null) "已显示 ${state.loadedCount} / $total" else "已显示 ${state.loadedCount}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = title ?: "馆藏",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
+                        payload?.takeIf { (it.has("items") || it.has("groups") || it.has("rows")) && state.query["summary"] != "1" }?.let {
+                            val total = (it.opt("total") as? Number)?.toInt()
+                            Text(
+                                text = if (total != null) "已显示 ${state.loadedCount} / $total" else "已显示 ${state.loadedCount}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                }
-                IconButton(onClick = { searchExpanded = true }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.Search, "展开搜索", tint = if (activeSearch.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                val hasActiveFilter = state.query.keys.any { it !in listOf("offset", "limit", "q") }
-                IconButton(onClick = onFilterClick, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.Tune, "筛选与排序", tint = if (hasActiveFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (supportsBatch) {
-                    IconButton(onClick = onToggleBatch, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.Checklist, if (batchMode) "退出多选" else "批量管理", tint = if (batchMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    IconButton(onClick = { searchExpanded = true }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Search, "展开搜索", tint = if (activeSearch.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                }
-                if (state.page == ApiRoutes.ITEMS) {
-                    IconButton(onClick = actions::toggleWall, modifier = Modifier.size(36.dp)) {
-                        Icon(if (state.wall) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.ViewModule, "切换封面墙", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    IconButton(onClick = onFilterClick, modifier = Modifier.size(36.dp)) {
+                        BadgedBox(
+                            badge = {
+                                if (hasActiveFilter) {
+                                    Badge(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(7.dp)
+                                    )
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Rounded.Tune, "筛选与排序", tint = if (hasActiveFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
-                }
-                IconButton(onClick = actions::refreshPage, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.Refresh, "刷新", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (supportsBatch) {
+                        IconButton(onClick = onToggleBatch, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Rounded.Checklist, if (batchMode) "退出多选" else "批量管理", tint = if (batchMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    if (state.page == ApiRoutes.ITEMS) {
+                        IconButton(onClick = actions::toggleWall, modifier = Modifier.size(36.dp)) {
+                            Icon(if (state.wall) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.ViewModule, "切换封面墙", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    IconButton(onClick = actions::refreshPage, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Refresh, "刷新", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
 
-        if (batchMode) {
+        AnimatedVisibility(
+            visible = batchMode,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
             BatchActionBar(
                 selectedCount = selectedCount,
                 allSelected = allSelected,
@@ -155,7 +192,7 @@ internal fun CatalogHeader(
         }
 
         val subTabs = ApiRoutes.sectionSubTabs(state.section)
-        if (subTabs.isNotEmpty()) {
+        if (subTabs.isNotEmpty() || hasActiveFilter) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -172,6 +209,23 @@ internal fun CatalogHeader(
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.height(30.dp)
                     )
+                }
+                if (hasActiveFilter) {
+                    item(key = "clear_filter_chip", contentType = "clear_filter") {
+                        AssistChip(
+                            onClick = { actions.applyQuery(emptyMap()) },
+                            label = { Text("清除筛选", style = MaterialTheme.typography.labelMedium) },
+                            leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                            shape = RoundedCornerShape(8.dp),
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                labelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                leadingIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ),
+                            border = null,
+                            modifier = Modifier.height(30.dp)
+                        )
+                    }
                 }
             }
         }
@@ -208,8 +262,8 @@ private fun BatchActionBar(
     onClose: () -> Unit
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
     ) {
         Row(
@@ -221,7 +275,7 @@ private fun BatchActionBar(
                 "已选 $selectedCount 项",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier.weight(1f)
             )
             TextButton(onClick = onSelectAllToggle, contentPadding = PaddingValues(horizontal = 8.dp)) {

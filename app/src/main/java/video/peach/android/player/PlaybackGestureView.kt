@@ -6,6 +6,7 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -27,7 +28,12 @@ class PlaybackGestureView(context: Context) : View(context) {
     private var held = false
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val hold = Runnable { controller?.hold(); held = true; onHint("") }
+    private val hold = Runnable {
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        controller?.hold()
+        held = true
+        onHint("")
+    }
     private val detector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent) = true
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
@@ -40,9 +46,11 @@ class PlaybackGestureView(context: Context) : View(context) {
             val target = controller ?: return true
             val currentPos = target.player?.currentPosition ?: 0L
             if (e.x < width * 0.35f) {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 target.seek(currentPos - 10000)
                 onHint("快退 10 秒 ⏪")
             } else if (e.x > width * 0.65f) {
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 target.seek(currentPos + 10000)
                 onHint("快进 10 秒 ⏩")
             } else {
