@@ -362,7 +362,7 @@ import video.peach.android.player.PlaybackViewModel
     if (showSections) FeatureSheet(vm, state.group, { showSections = false }) { path -> showSections = false; vm.navigate(path) }
     if (filter && endpoint != null) {
         val filterFields = remember(endpoint) { vm.registry.filterFields(endpoint) }
-        FilterDialog(endpoint, filterFields, state.query, vm.client, { filter = false }) { filter = false; vm.refresh(it) }
+        FilterDialog(endpoint, filterFields, state.query, vm.client, { filter = false }, loadFacets = { q -> vm.loadFilterFacets(q) }) { filter = false; vm.refresh(it) }
     }
     chosen?.let { (action, seed) ->
         val formSeed = remember(action, seed) { vm.actionSeed(action, seed) }
@@ -775,8 +775,8 @@ private fun CatalogHeader(
             externalBusy = true
             scope.launch {
                 runCatching {
-                    val ticket = client.post("/api/external-playback?id=${item.text("id")}")
-                    val intent = Intent(Intent.ACTION_VIEW).setDataAndType(client.resolve(ticket.getString("url")).toUri(), "video/*")
+                    val url = client.requestExternalPlaybackUrl(item.text("id"))
+                    val intent = Intent(Intent.ACTION_VIEW).setDataAndType(url.toUri(), "video/*")
                     context.startActivity(Intent.createChooser(intent, "选择播放器"))
                 }.onFailure { vm.error(it.localizedMessage ?: "没有可用的外部播放器") }
                 externalBusy = false

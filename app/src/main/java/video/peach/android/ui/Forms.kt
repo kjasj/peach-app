@@ -112,6 +112,7 @@ import video.peach.android.data.*
     query: Map<String, String>,
     client: PeachClient? = null,
     onClose: () -> Unit,
+    loadFacets: (suspend (Map<String, String>) -> FilterFacets)? = null,
     onApply: (Map<String, String>) -> Unit
 ) {
     val values = remember(endpoint, query) { mutableStateMapOf<String, String>().apply { putAll(query) } }
@@ -119,35 +120,11 @@ import video.peach.android.data.*
     var regionChoices by remember(endpoint.path, client) { mutableStateOf<List<String>>(emptyList()) }
     var tagSuggestions by remember(endpoint.path, client) { mutableStateOf<List<String>>(emptyList()) }
     LaunchedEffect(endpoint.path, client) {
-        if (endpoint.path == "/api/items" && client != null) {
-            runCatching { client.get("/api/libraries") }.onSuccess { res ->
-                val libs = res.optJSONArray("libraries")?.objects()
-                    ?.mapNotNull { it.text("id", "name", "key").takeIf(String::isNotBlank) }
-                    .orEmpty()
-                if (libs.isNotEmpty()) libraryChoices = libs.distinct()
-            }
-            runCatching { client.get("/api/facets", values.toMap().filterKeys { it in listOf("jav", "state") }) }.onSuccess { res ->
-                val regions = res.optJSONArray("regions")?.let { arr ->
-                    (0 until arr.length()).mapNotNull { i ->
-                        when (val row = arr.opt(i)) {
-                            is JSONObject -> row.text("value", "k", "name").takeIf(String::isNotBlank)
-                            is String -> row.takeIf(String::isNotBlank)
-                            else -> null
-                        }
-                    }
-                }.orEmpty()
-                val tags = res.optJSONArray("tags")?.let { arr ->
-                    (0 until arr.length()).mapNotNull { i ->
-                        when (val row = arr.opt(i)) {
-                            is JSONObject -> row.text("k", "name", "value").takeIf(String::isNotBlank)
-                            is String -> row.takeIf(String::isNotBlank)
-                            else -> null
-                        }
-                    }
-                }.orEmpty()
-                if (regions.isNotEmpty()) regionChoices = regions.distinct().take(16)
-                if (tags.isNotEmpty()) tagSuggestions = tags.distinct().take(20)
-            }
+        if (endpoint.path == ApiRoutes.ITEMS && client != null && loadFacets != null) {
+            val facets = runCatching { loadFacets(values.toMap()) }.getOrNull() ?: FilterFacets()
+            if (facets.libraries.isNotEmpty()) libraryChoices = facets.libraries
+            if (facets.regions.isNotEmpty()) regionChoices = facets.regions
+            if (facets.tags.isNotEmpty()) tagSuggestions = facets.tags
         }
     }
     AlertDialog(onDismissRequest = onClose, title = { Text("${endpoint.title} · 筛选") }, text = {

@@ -2,12 +2,18 @@
 
 ## 1. Current vs Target Dependency DAG
 
-### Baseline (Round 0) Dependency Graph
-Currently, the four packages form a 3-way circular dependency (`root <-> ui <-> player`) plus an intra-`data` cycle:
+### Baseline (Round 0) vs Current (Round 2) Dependency Graph
+At baseline (Round 0), the four packages formed a 3-way circular dependency (`root <-> ui <-> player`) plus an intra-`data` cycle:
 - `root (video.peach.android)` -> `{data, ui, player}` (`MainActivity`, `AppViewModel`, `PeachApplication`)
 - `ui (video.peach.android.ui)` -> `{root, data, player}` (`Screens.kt` imports `AppViewModel`, `ScreenState`, `PlaybackViewModel`; `BusinessPanels.kt` imports `AppViewModel`)
-- `player (video.peach.android.player)` -> `{root, data, ui}` (`PlaybackViewModel` imports `PeachApplication`; `PlayerPanel.kt` imports `ui.*`; `TimelinePreview.kt` imports `LocalPeachImages`)
-- Intra-`data` cycle: `Protocol.kt (Labels)` <-> `Presentation.kt (Presentation)` (`Presentation.value` calls `Labels.of`, while `Labels.of` reads `Presentation.labels`)
+- `player (video.peach.android.player)` -> `{root, data, ui}` (`PlaybackViewModel` depended on `PeachApplication`; `PlayerPanel.kt` imports `ui.*`; `TimelinePreview.kt` imports `LocalPeachImages`)
+- Intra-`data` cycle: `Protocol.kt (Labels)` <-> `Presentation.kt (Presentation)`
+
+Completed through Round 2:
+- Intra-`data` cycle eliminated (`Labels` -> `Presentation` one-way inside `Presentation.kt`).
+- `AppViewModel` and `PlaybackViewModel` decoupled from concrete `PeachApplication` via `data.AppContainer`.
+- `PeachClient` deepened with cancellable OkHttp + domain methods (`convertSubtitle`, `requestExternalPlaybackUrl`, `cancelStreamSession`); shallow `PeachTransport`/Retrofit removed.
+- `CatalogRepository` + `CatalogCacheStore` extracted from `AppViewModel`, `FilterDialog`, and `AddToPlaylistDialog`.
 
 ### Target Layered DAG
 Strictly acyclic dependency hierarchy:

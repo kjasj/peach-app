@@ -199,10 +199,8 @@ import video.peach.android.data.*
 
     LaunchedEffect(client) {
         if (client == null) { loading = false; return@LaunchedEffect }
-        runCatching { client.get("/api/playlists") }
-            .onSuccess { res ->
-                playlists = (res.optJSONArray("playlists") ?: res.optJSONArray("items") ?: res.optJSONArray("rows"))?.objects().orEmpty()
-            }
+        runCatching { vm.loadPlaylists() }
+            .onSuccess { playlists = it }
             .onFailure { error = it.localizedMessage ?: "加载播放列表失败" }
         loading = false
     }

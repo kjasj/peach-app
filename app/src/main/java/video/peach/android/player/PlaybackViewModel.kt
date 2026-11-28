@@ -7,8 +7,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -377,8 +375,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                         usedExternalTicket = false
                     } else {
                         val directUrl = runCatching {
-                            val ticket = client.post("/api/external-playback?id=$id")
-                            client.resolve(ticket.getString("url"))
+                            client.requestExternalPlaybackUrl(id)
                         }.getOrNull()
 
                         if (directUrl != null) {
@@ -386,7 +383,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                             session = ""
                             if (unusedSession.isNotEmpty()) {
                                 app.outgoing.launch {
-                                    runCatching { withTimeout(20000) { client.post("/api/stream-cancel?session=$unusedSession") } }
+                                    runCatching { withTimeout(20000) { client.cancelStreamSession(unusedSession) } }
                                 }
                             }
                             mediaUri = directUrl
@@ -493,15 +490,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 require(bytes.size <= 4 * 1024 * 1024) { "字幕文件不能超过 4 MiB" }
-                val text = withContext(Dispatchers.IO) {
-                    val url = client.base.resolve("/api/subtitles/convert")!!.newBuilder().addQueryParameter("name", name).build()
-                    val body = bytes.toRequestBody("application/octet-stream".toMediaType())
-                    client.http.newCall(okhttp3.Request.Builder().url(url).post(body).build()).execute().use { response ->
-                        val value = response.body?.string().orEmpty()
-                        if (!response.isSuccessful) throw PeachError(response.code, "字幕转换失败")
-                        value
-                    }
-                }
+                val text = client.convertSubtitle(name, bytes)
                 val dir = File(app.appCacheDir, "subtitles").apply { mkdirs() }
                 val file = withContext(Dispatchers.IO) {
                     File(dir, "subtitle-${UUID.randomUUID()}.vtt").apply { writeText(text) }
@@ -730,7 +719,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         val client = api; val previousSession = session
         player?.pause(); mediaSession?.release(); mediaSession = null; player?.release(); player = null
         if (client != null && previousSession.isNotEmpty()) app.outgoing.launch {
-            runCatching { withTimeout(20000) { client.post("/api/stream-cancel?session=$previousSession") } }
+            runCatching { withTimeout(20000) { client.cancelStreamSession(previousSession) } }
         }
         cleanupSubtitleCache()
         activeSubtitles = emptyList()

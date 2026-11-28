@@ -1,6 +1,7 @@
 package video.peach.android.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -8,11 +9,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import retrofit2.Retrofit
-import retrofit2.http.GET
-import retrofit2.http.POST
-import retrofit2.http.Body
-import retrofit2.http.Url
 import java.io.IOException
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
@@ -20,17 +16,15 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 class PeachError(val status: Int, message: String, val fields: JSONObject? = null) : IOException(message)
-
-interface PeachTransport {
-    @GET suspend fun get(@Url url: String): retrofit2.Response<ResponseBody>
-    @POST suspend fun post(@Url url: String, @Body body: RequestBody): retrofit2.Response<ResponseBody>
-}
 
 class SessionCookies(private val id: String, private val base: HttpUrl, private val secrets: SessionStorage) : CookieJar {
     private var cookies = mutableListOf<Cookie>()
     private var restored = false
+
     @Synchronized override fun loadForRequest(url: HttpUrl): List<Cookie> {
         if (url.scheme != base.scheme || url.host != base.host || url.port != base.port) return emptyList()
         if (!restored) {
@@ -40,6 +34,7 @@ class SessionCookies(private val id: String, private val base: HttpUrl, private 
         }
         return cookies.filter { it.matches(url) && it.expiresAt > System.currentTimeMillis() }
     }
+
     @Synchronized override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
         if (url.scheme != base.scheme || url.host != base.host || url.port != base.port) return
         loadForRequest(url)
@@ -49,17 +44,21 @@ class SessionCookies(private val id: String, private val base: HttpUrl, private 
         }
         secrets.write("cookies:$id", JSONArray(this.cookies.map { it.toString() }).toString())
     }
-    @Synchronized fun clear() { cookies.clear(); restored = true; secrets.write("cookies:$id", "") }
+
+    @Synchronized fun clear() {
+        cookies.clear()
+        restored = true
+        secrets.write("cookies:$id", "")
+    }
 }
 
 class PeachClient(val profile: ServerProfile, secrets: SessionStorage) {
     val base: HttpUrl = normalizeAddress(profile.url).toHttpUrl()
     private val cookies = SessionCookies(profile.id, base, secrets)
-    val http: OkHttpClient
+    private val http: OkHttpClient
     val readHttp: OkHttpClient
     val mediaHttp: OkHttpClient
-    private val transport: PeachTransport
-    private val reads: PeachTransport
+
     init {
         val builder = OkHttpClient.Builder().cookieJar(cookies).retryOnConnectionFailure(false)
             .connectionPool(ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
@@ -98,45 +97,110 @@ class PeachClient(val profile: ServerProfile, secrets: SessionStorage) {
             .readTimeout(60, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
-        transport = Retrofit.Builder().baseUrl(base).client(http).build().create(PeachTransport::class.java)
-        reads = Retrofit.Builder().baseUrl(base).client(readHttp).build().create(PeachTransport::class.java)
     }
+
     fun resolve(path: String): String {
         val resolved = base.resolve(path) ?: throw IllegalArgumentException("无效的资源地址")
         require(resolved.scheme == base.scheme && resolved.host == base.host && resolved.port == base.port) { "服务器返回了不受信任的资源地址" }
         return resolved.toString()
     }
+
     suspend fun get(path: String, query: Map<String, String> = emptyMap()): JSONObject {
-        val url = resolve(path).toHttpUrl().newBuilder().apply { query.forEach { (key, value) -> if (value.isNotBlank()) addQueryParameter(key, value) } }.build()
-        return decode(reads.get(url.toString()))
+        val url = resolve(path).toHttpUrl().newBuilder()
+            .apply { query.forEach { (key, value) -> if (value.isNotBlank()) addQueryParameter(key, value) } }
+            .build()
+        val (code, bodyText) = readHttp.executeCancellable(Request.Builder().url(url).get().build())
+        return withContext(Dispatchers.Default) { decodeText(code, bodyText) }
     }
+
     suspend fun post(path: String, body: JSONObject = JSONObject()): JSONObject {
-        val result = decode(transport.post(resolve(path), body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())))
-        if (result.has("error") && !result.isNull("error") && result.optString("error").isNotBlank())
+        val request = Request.Builder()
+            .url(resolve(path))
+            .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        val (code, bodyText) = http.executeCancellable(request)
+        val result = withContext(Dispatchers.Default) { decodeText(code, bodyText) }
+        if (result.has("error") && !result.isNull("error") && result.optString("error").isNotBlank()) {
             throw PeachError(400, result.optString("error"), result.optJSONObject("errors"))
+        }
         return result
     }
-    suspend fun login(password: String, days: Int = 30) = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url(resolve("/login")).post(FormBody.Builder().add("token", password).add("days", days.toString()).add("next", "/").build()).build()
-        http.newBuilder().followRedirects(false).build().newCall(request).execute().use { response ->
-            if (response.code != 303 && response.code != 200) throw PeachError(response.code, if (response.code == 401) "访问口令不正确" else "登录失败（${response.code}）")
+
+    suspend fun login(password: String, days: Int = 30): JSONObject {
+        val request = Request.Builder()
+            .url(resolve(ApiRoutes.LOGIN))
+            .post(FormBody.Builder().add("token", password).add("days", days.toString()).add("next", "/").build())
+            .build()
+        val (code, _) = http.newBuilder().followRedirects(false).build().executeCancellable(request)
+        if (code != 303 && code != 200) {
+            throw PeachError(code, if (code == 401) "访问口令不正确" else "登录失败（$code）")
         }
-        get("/api/libraries")
+        return get(ApiRoutes.LIBRARIES)
     }
-    suspend fun importHistory(name: String, bytes: ByteArray): JSONObject = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url(resolve(ApiRoutes.TASTE_IMPORT)).post(bytes.toRequestBody("application/octet-stream".toMediaType())).header("X-Peach-Filename", urlEncodeComponent(name)).build()
-        val (code, bodyText) = http.newCall(request).execute().use { response -> response.code to response.body?.string().orEmpty() }
-        withContext(Dispatchers.Default) { decodeText(code, bodyText) }
+
+    suspend fun importHistory(name: String, bytes: ByteArray): JSONObject {
+        val request = Request.Builder()
+            .url(resolve(ApiRoutes.TASTE_IMPORT))
+            .post(bytes.toRequestBody("application/octet-stream".toMediaType()))
+            .header("X-Peach-Filename", urlEncodeComponent(name))
+            .build()
+        val (code, bodyText) = http.executeCancellable(request)
+        return withContext(Dispatchers.Default) { decodeText(code, bodyText) }
     }
-    fun logout() { cookies.clear() }
-    private suspend fun decode(response: retrofit2.Response<ResponseBody>): JSONObject {
-        val rawText = withContext(Dispatchers.IO) {
-            (response.body() ?: response.errorBody())?.string().orEmpty()
+
+    suspend fun convertSubtitle(name: String, bytes: ByteArray): String {
+        val url = base.resolve(ApiRoutes.SUBTITLES_CONVERT)!!
+            .newBuilder()
+            .addQueryParameter("name", name)
+            .build()
+        val request = Request.Builder()
+            .url(url)
+            .post(bytes.toRequestBody("application/octet-stream".toMediaType()))
+            .build()
+        val (code, bodyText) = http.executeCancellable(request)
+        if (code !in 200..299) throw PeachError(code, "字幕转换失败")
+        return bodyText
+    }
+
+    suspend fun requestExternalPlaybackUrl(assetId: String): String {
+        val ticket = post("${ApiRoutes.EXTERNAL_PLAYBACK}?id=${urlEncodeComponent(assetId)}")
+        return resolve(ticket.getString("url"))
+    }
+
+    suspend fun cancelStreamSession(session: String) {
+        if (session.isNotBlank()) {
+            post("${ApiRoutes.STREAM_CANCEL}?session=${urlEncodeComponent(session)}")
         }
-        return withContext(Dispatchers.Default) {
-            decodeText(response.code(), rawText)
-        }
     }
+
+    fun logout() {
+        cookies.clear()
+    }
+
+    private suspend fun OkHttpClient.executeCancellable(request: Request): Pair<Int, String> =
+        withContext(Dispatchers.IO) {
+            suspendCancellableCoroutine { cont ->
+                val call = newCall(request)
+                cont.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (cont.isActive) cont.resumeWithException(e)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        try {
+                            response.use { res ->
+                                val bodyText = res.body?.string().orEmpty()
+                                if (cont.isActive) cont.resume(res.code to bodyText)
+                            }
+                        } catch (t: Throwable) {
+                            if (cont.isActive) cont.resumeWithException(t)
+                        }
+                    }
+                })
+            }
+        }
+
     companion object {
         fun normalizeAddress(raw: String): String {
             require(raw.trim().startsWith("http://") || raw.trim().startsWith("https://")) { "请输入以 http:// 或 https:// 开头的 Peach 地址" }
@@ -145,7 +209,9 @@ class PeachClient(val profile: ServerProfile, secrets: SessionStorage) {
             require(url.encodedPath == "/") { "请使用 Peach 服务的根地址" }
             return url.toString()
         }
+
         fun origin(base: HttpUrl) = base.newBuilder().encodedPath("/").query(null).fragment(null).build().toString().trimEnd('/')
+
         fun decodeText(status: Int, text: String): JSONObject {
             val value = runCatching { JSONObject(text) }.getOrNull()
             if (status !in 200..299) {

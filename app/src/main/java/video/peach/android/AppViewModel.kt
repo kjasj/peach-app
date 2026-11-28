@@ -4,14 +4,12 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import video.peach.android.data.*
 import java.util.UUID
@@ -31,8 +29,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         val POLLING_PAGES = ApiRoutes.pollingPages
     }
-    private data class RefreshComputation(val merged: JSONObject, val next: Int?, val count: Int, val cacheJson: String?)
     private val app = application as AppContainer
+    private val catalogRepo = CatalogRepository(RoomCatalogCacheStore(app.database.dao()))
     val registry = ProtocolRegistry(application)
     private val mutable = MutableStateFlow(ScreenState())
     val state = mutable.asStateFlow()
@@ -91,8 +89,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (mutable.value.connected?.id == profile.id) disconnect()
             app.secrets.write("cookies:${profile.id}", "")
-            app.database.dao().clear(profile.id)
-            app.database.dao().clearPositions(profile.id)
+            catalogRepo.clearServerData(profile.id, includePositions = true)
             val profiles = mutable.value.profiles.filterNot { it.id == profile.id }
             app.preferences.saveServers(profiles); mutable.update { it.copy(profiles = profiles) }
         }
@@ -109,7 +106,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val profileId = mutable.value.connected?.id
         client?.logout(); disconnect()
         if (profileId != null) {
-            viewModelScope.launch { app.database.dao().clear(profileId) }
+            viewModelScope.launch { catalogRepo.clearServerData(profileId) }
         }
     }
     fun select(key: String) {
@@ -148,62 +145,36 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         loading?.cancel(); polling?.cancel()
         val page = mutable.value.page
         val previous = mutable.value.payload
-        val requestQuery = if (registry.get(page)?.fields?.any { it.key == "limit" } == true) mapOf("limit" to "60") + query else query
+        val supportsLimit = registry.get(page)?.fields?.any { it.key == "limit" } == true
+        val requestQuery = if (supportsLimit) mapOf("limit" to "60") + query else query
         mutable.update { it.copy(busy = true, error = null, moreError = null, query = if (append) it.query else requestQuery - "offset", stale = false, listGeneration = it.listGeneration + if (append) 0 else 1) }
         loading = viewModelScope.launch {
-            try {
-                val resolvedQuery = if (page == "/api/library-processing/issues" && query["job_id"].isNullOrBlank()) {
-                    val task = api.get("/api/library-processing")
-                    val id = task.text("job_id")
-                    if (id.isBlank()) {
-                        mutable.update { it.copy(payload = JSONObject().put("message", "当前没有可查询问题的入库任务"), busy = false) }
-                        return@launch
+            val outcome = catalogRepo.loadPage(api, page, query, append, previous, supportsLimit)
+            if (client !== api || mutable.value.page != page) return@launch
+            when (outcome) {
+                is PageLoadOutcome.Success -> {
+                    if (outcome.earlyReturn) {
+                        mutable.update { it.copy(payload = outcome.payload, busy = false) }
+                    } else {
+                        mutable.update { it.copy(payload = outcome.payload, busy = false, loadedCount = outcome.loadedCount, nextOffset = outcome.nextOffset) }
+                        if (page in POLLING_PAGES) startPolling(api, page, query)
                     }
-                    query + ("job_id" to id)
-                } else requestQuery
-                val incoming = api.get(page, resolvedQuery)
-                if (client !== api || mutable.value.page != page) return@launch
-                val offset = resolvedQuery["offset"]?.toIntOrNull() ?: 0
-                val limit = resolvedQuery["limit"]?.toIntOrNull() ?: 60
-                val computed = withContext(Dispatchers.Default) {
-                    val normalized = if (page in listOf("/api/parts", "/api/editions") && incoming.has("error")) {
-                        JSONObject().apply {
-                            val keys = incoming.keys()
-                            while (keys.hasNext()) {
-                                val k = keys.next()
-                                if (k != "error") put(k, incoming.get(k))
-                            }
-                            put("message", if (page.endsWith("parts")) "当前作品没有其他分卷" else "当前作品没有其他版本")
-                        }
-                    } else incoming
-                    val nextOffset = CatalogPaging.next(normalized, offset, limit)
-                    val combined = if (append && previous != null) CatalogPaging.append(previous, normalized) else normalized
-                    val count = CatalogPaging.count(normalized)
-                    val cacheJson = if (!append) combined.toString() else null
-                    RefreshComputation(combined, nextOffset, count, cacheJson)
                 }
-                if (client !== api || mutable.value.page != page) return@launch
-                mutable.update { it.copy(payload = computed.merged, busy = false, loadedCount = offset + computed.count, nextOffset = computed.next) }
-                if (computed.cacheJson != null) {
-                    app.database.dao().cache(CacheRecord(api.profile.id, page + mutable.value.query.toSortedMap(), computed.cacheJson))
-                    app.database.dao().pruneCache(api.profile.id, 100)
+                is PageLoadOutcome.AppendFailure -> {
+                    mutable.update { it.copy(busy = false, moreError = outcome.message) }
                 }
-                if (page in POLLING_PAGES) startPolling(api, page, query)
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                if (client !== api || mutable.value.page != page) return@launch
-                if (append) {
-                    mutable.update { it.copy(busy = false, moreError = error.localizedMessage ?: "下一页加载失败") }
-                    return@launch
+                is PageLoadOutcome.InitialFailure -> {
+                    mutable.update {
+                        it.copy(
+                            busy = false,
+                            payload = outcome.cachedPayload,
+                            loadedCount = outcome.loadedCount,
+                            nextOffset = outcome.nextOffset,
+                            stale = outcome.stale,
+                            error = outcome.message
+                        )
+                    }
                 }
-                val cache = app.database.dao().cache(api.profile.id, page + mutable.value.query.toSortedMap())
-                val isAuth = error is PeachError && error.status in listOf(401, 403)
-                val cached = if (isAuth || cache == null) null else withContext(Dispatchers.Default) { runCatching { JSONObject(cache.payload) }.getOrNull() }
-                val limit = requestQuery["limit"]?.toIntOrNull() ?: 60
-                val (cachedCount, cachedNext) = if (cached != null) {
-                    withContext(Dispatchers.Default) { CatalogPaging.count(cached) to CatalogPaging.next(cached, 0, limit) }
-                } else 0 to null
-                mutable.update { it.copy(busy = false, payload = cached, loadedCount = cachedCount, nextOffset = cachedNext, stale = cached != null, error = error.localizedMessage ?: "加载失败") }
             }
         }
     }
@@ -222,14 +193,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         mutable.update { it.copy(item = item, busy = true, error = null) }
         detailLoading = viewModelScope.launch {
             try {
-                val result = api.get("/api/item", mapOf("id" to item.text("id")))
-                if (result.has("error")) throw PeachError(404, result.optString("error"))
+                val detail = catalogRepo.loadItemDetail(api, item.text("id"))
                 if (client !== api) return@launch
-                mutable.update { it.copy(item = result.optJSONObject("item") ?: result, busy = false) }
+                mutable.update { it.copy(item = detail, busy = false) }
             } catch (error: Exception) { if (error is CancellationException) throw error; mutable.update { it.copy(busy = false, error = error.localizedMessage) } }
         }
     }
     fun closeItem() { detailLoading?.cancel(); mutable.update { it.copy(item = null, busy = false) } }
+    suspend fun loadFilterFacets(baseQuery: Map<String, String>): FilterFacets =
+        client?.let { catalogRepo.fetchFilterFacets(it, baseQuery) } ?: FilterFacets()
+    suspend fun loadPlaylists(): List<JSONObject> =
+        client?.let { catalogRepo.fetchPlaylists(it) } ?: emptyList()
     fun send(endpoint: Endpoint, body: JSONObject, after: (JSONObject) -> Unit = {}) {
         val api = client ?: return
         if (mutable.value.writing) return
@@ -237,8 +211,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val result = api.post(endpoint.path, body)
-                if (result.has("error") && !result.isNull("error")) throw PeachError(400, result.optString("error"))
-                if (endpoint.path == "/api/organize/preview") organizePreview = JSONObject(body.toString())
+                if (endpoint.path == ApiRoutes.ORGANIZE_PREVIEW) organizePreview = JSONObject(body.toString())
                 val review = endpoint.path.endsWith("/preview") || result.has("rows") || result.has("plan") || result.has("changes")
                 mutable.update { it.copy(writing = false, actionResult = if (review) result else null, notice = "服务器已接受操作；后台任务进度可在任务中心查看") }
                 after(result)

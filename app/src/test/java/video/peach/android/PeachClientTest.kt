@@ -1,14 +1,18 @@
 package video.peach.android
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import video.peach.android.data.*
-import okhttp3.tls.HeldCertificate
-import okhttp3.tls.HandshakeCertificates
+import java.util.concurrent.TimeUnit
 
 class PeachClientTest {
     private class Memory : SessionStorage {
@@ -16,6 +20,7 @@ class PeachClientTest {
         override fun read(name: String) = values[name].orEmpty()
         override fun write(name: String, value: String) { values[name] = value }
     }
+
     @Test fun errorSemanticsAndFieldValidation() {
         for (status in listOf(401, 403, 409, 429, 503)) {
             val failure = runCatching { PeachClient.decodeText(status, "{}") }.exceptionOrNull() as PeachError
@@ -26,6 +31,7 @@ class PeachClientTest {
         assertEquals("不能为空", field.fields!!.getString("name"))
         assertFalse(PeachClient.decodeText(200, "{}").has("missing_optional_field"))
     }
+
     @Test fun login303AndAuthenticatedMutation() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(303).addHeader("Location", "/").addHeader("Set-Cookie", "peach=session; Path=/; HttpOnly"))
@@ -45,6 +51,7 @@ class PeachClientTest {
             assertEquals(1, JSONObject(mutation.body.readUtf8()).getInt("id"))
         }
     }
+
     @Test fun cookiesNeverCrossServerPorts() = runBlocking {
         MockWebServer().use { first -> MockWebServer().use { second ->
             first.start(); second.start()
@@ -56,6 +63,7 @@ class PeachClientTest {
             assertNull(second.takeRequest().getHeader("Cookie"))
         } }
     }
+
     @Test fun writesAreNotRetriedOnConflict() = runBlocking {
         MockWebServer().use { server ->
             server.start(); server.enqueue(MockResponse().setResponseCode(409).setBody("{\"detail\":\"版本冲突\"}"))
@@ -65,6 +73,7 @@ class PeachClientTest {
             assertEquals(1, server.requestCount)
         }
     }
+
     @Test fun businessErrorInSuccessfulHttpResponseIsStillAFailedWrite() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("""{"error":"任务失败"}"""))
@@ -76,11 +85,13 @@ class PeachClientTest {
             assertEquals(1, server.requestCount)
         }
     }
+
     @Test fun rejectsCredentialsAndUntrustedResourceOrigins() {
         assertTrue(runCatching { PeachClient.normalizeAddress("https://user:password@example.com") }.isFailure)
         val client = PeachClient(ServerProfile("a", "测试", "https://example.com/"), Memory())
         assertTrue(runCatching { client.resolve("https://another.example/video") }.isFailure)
     }
+
     @Test fun privateCaDoesNotDisableHostnameValidation() = runBlocking {
         val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
         val serverTls = HandshakeCertificates.Builder().heldCertificate(certificate).build()
@@ -94,6 +105,49 @@ class PeachClientTest {
             assertTrue(runCatching { mismatch.get("/healthz") }.isFailure)
             val unknown = PeachClient(ServerProfile("c", "测试", server.url("/").toString()), Memory())
             assertTrue(runCatching { unknown.get("/healthz") }.isFailure)
+        }
+    }
+
+    @Test fun convertSubtitleExternalPlaybackAndCancelStreamSession() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nhi"))
+            server.enqueue(MockResponse().setResponseCode(422).setBody("bad"))
+            server.enqueue(MockResponse().setBody("""{"url":"/ticket/stream.mp4"}"""))
+            server.enqueue(MockResponse().setBody("""{"url":"https://evil.example/stream.mp4"}"""))
+            server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+            server.start()
+
+            val client = PeachClient(ServerProfile("a", "测试", server.url("/").toString()), Memory())
+            val vtt = client.convertSubtitle("demo.srt", "1\n00:00:00,000 --> 00:00:01,000\nhi".toByteArray())
+            assertTrue(vtt.startsWith("WEBVTT"))
+            val convertReq = server.takeRequest()
+            assertEquals("/api/subtitles/convert?name=demo.srt", convertReq.path)
+
+            val subErr = runCatching { client.convertSubtitle("bad.srt", byteArrayOf(1)) }.exceptionOrNull() as PeachError
+            assertEquals(422, subErr.status)
+            server.takeRequest()
+
+            val extUrl = client.requestExternalPlaybackUrl("42")
+            assertEquals(server.url("/ticket/stream.mp4").toString(), extUrl)
+            assertEquals("/api/external-playback?id=42", server.takeRequest().path)
+
+            assertTrue(runCatching { client.requestExternalPlaybackUrl("42") }.isFailure)
+            server.takeRequest()
+
+            client.cancelStreamSession("sess-123")
+            assertEquals("/api/stream-cancel?session=sess-123", server.takeRequest().path)
+        }
+    }
+
+    @Test fun coroutineCancellationCancelsInFlightRequest() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("{\"ok\":true}").setBodyDelay(5, TimeUnit.SECONDS))
+            server.start()
+            val client = PeachClient(ServerProfile("a", "测试", server.url("/").toString()), Memory())
+            val job = async { client.get("/api/items") }
+            delay(150)
+            job.cancelAndJoin()
+            assertTrue(job.isCancelled)
         }
     }
 }
