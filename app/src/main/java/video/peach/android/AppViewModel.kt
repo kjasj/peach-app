@@ -14,27 +14,16 @@ import org.json.JSONObject
 import video.peach.android.data.*
 import java.util.UUID
 
-data class ScreenState(
-    val ready: Boolean = false, val profiles: List<ServerProfile> = emptyList(), val connected: ServerProfile? = null,
-    val group: String = "library", val page: String = "/api/items", val query: Map<String, String> = emptyMap(),
-    val payload: JSONObject? = null, val busy: Boolean = false, val writing: Boolean = false,
-    val error: String? = null, val notice: String? = null, val theme: String = "system",
-    val boost: Float = 2f, val fixedSpeed: Float = 1f, val stale: Boolean = false,
-    val item: JSONObject? = null, val actionResult: JSONObject? = null, val wall: Boolean = false,
-    val section: String = "home", val loadedCount: Int = 0, val nextOffset: Int? = null,
-    val moreError: String? = null, val listGeneration: Int = 0, val canGoBack: Boolean = false
-)
-
-class AppViewModel(application: Application) : AndroidViewModel(application) {
+class AppViewModel(application: Application) : AndroidViewModel(application), AppActions {
     companion object {
         val POLLING_PAGES = ApiRoutes.pollingPages
     }
     private val app = application as AppContainer
     private val catalogRepo = CatalogRepository(RoomCatalogCacheStore(app.database.dao()))
-    val registry = ProtocolRegistry(application)
+    override val registry = ProtocolRegistry(application)
     private val mutable = MutableStateFlow(ScreenState())
     val state = mutable.asStateFlow()
-    var client: PeachClient? = null
+    override var client: PeachClient? = null
         private set
     private var loading: Job? = null
     private var polling: Job? = null
@@ -57,7 +46,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             profiles.firstOrNull { it.id == prefs.activeServerId }?.let { connect(it, null) }
         }
     }
-    fun connect(profile: ServerProfile, password: String?) {
+    override fun connect(profile: ServerProfile, password: String?) {
         if (mutable.value.writing) { error("正在提交服务器操作，请完成后切换连接"); return }
         loading?.cancel(); polling?.cancel(); detailLoading?.cancel()
         mutable.update { it.copy(busy = true, error = null) }
@@ -79,12 +68,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+    override fun buildProfile(name: String, address: String, ca: String, id: String?): ServerProfile =
+        profile(name, address, ca, id)
+
     fun profile(name: String, address: String, ca: String, id: String? = null): ServerProfile {
         val normalized = PeachClient.normalizeAddress(address)
         val identity = id?.takeIf { existing -> mutable.value.profiles.any { it.id == existing && it.url == normalized } } ?: UUID.randomUUID().toString()
         return ServerProfile(identity, name.ifBlank { "我的 Peach" }, normalized, ca)
     }
-    fun forget(profile: ServerProfile) {
+    override fun forget(profile: ServerProfile) {
         if (mutable.value.writing) { error("正在提交服务器操作，请完成后移除连接"); return }
         viewModelScope.launch {
             if (mutable.value.connected?.id == profile.id) disconnect()
@@ -101,7 +93,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         mutable.update { it.copy(connected = null, payload = null, item = null, actionResult = null, busy = false, error = null, canGoBack = false) }
         viewModelScope.launch { app.preferences.setActiveServer("") }
     }
-    fun logout() {
+    override fun logout() {
         if (mutable.value.writing) { error("正在提交服务器操作，请完成后退出登录"); return }
         val profileId = mutable.value.connected?.id
         client?.logout(); disconnect()
@@ -109,12 +101,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch { catalogRepo.clearServerData(profileId) }
         }
     }
+    override fun selectSection(key: String) = select(key)
+
     fun select(key: String) {
         val section = (AppNavigation.primary + AppNavigation.extras).firstOrNull { it.key == key } ?: AppNavigation.primary.first()
         history.clear()
         navigate(section.path, section.query, section = section.key, remember = false)
         if (key == "immerse") mutable.update { it.copy(wall = true) }
     }
+    override fun openRoute(path: String, query: Map<String, String>, section: String?) =
+        navigate(path, query, section = section ?: AppNavigation.infer(path, query))
+
     fun navigate(path: String, query: Map<String, String> = emptyMap(), group: String = registry.get(path)?.group ?: mutable.value.group, section: String = AppNavigation.infer(path, query), remember: Boolean = true) {
         detailLoading?.cancel()
         if (remember && (mutable.value.page != path || mutable.value.query != query || mutable.value.item != null)) {
@@ -134,12 +131,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (previous.payload == null) refresh()
         else if (previous.page in POLLING_PAGES) client?.let { startPolling(it, previous.page, previous.query) }
     }
-    fun loadNext() {
+    override fun loadNext() {
         val current = mutable.value
         val offset = current.nextOffset ?: return
         if (current.busy || current.stale) return
         refresh(current.query + ("offset" to offset.toString()), append = true)
     }
+    override fun refreshPage() = refresh()
+    override fun applyQuery(query: Map<String, String>) = refresh(query)
     fun refresh(query: Map<String, String> = mutable.value.query, append: Boolean = false) {
         val api = client ?: return
         loading?.cancel(); polling?.cancel()
@@ -187,7 +186,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
-    fun openItem(item: JSONObject) {
+    override fun openItem(item: JSONObject) {
         val api = client ?: return
         detailLoading?.cancel()
         mutable.update { it.copy(item = item, busy = true, error = null) }
@@ -199,11 +198,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (error: Exception) { if (error is CancellationException) throw error; mutable.update { it.copy(busy = false, error = error.localizedMessage) } }
         }
     }
-    fun closeItem() { detailLoading?.cancel(); mutable.update { it.copy(item = null, busy = false) } }
-    suspend fun loadFilterFacets(baseQuery: Map<String, String>): FilterFacets =
+    override fun closeItem() { detailLoading?.cancel(); mutable.update { it.copy(item = null, busy = false) } }
+    override suspend fun loadFilterFacets(baseQuery: Map<String, String>): FilterFacets =
         client?.let { catalogRepo.fetchFilterFacets(it, baseQuery) } ?: FilterFacets()
-    suspend fun loadPlaylists(): List<JSONObject> =
+    override suspend fun loadPlaylists(): List<JSONObject> =
         client?.let { catalogRepo.fetchPlaylists(it) } ?: emptyList()
+    override fun sendAction(endpoint: Endpoint, body: JSONObject, after: (JSONObject) -> Unit) = send(endpoint, body, after)
     fun send(endpoint: Endpoint, body: JSONObject, after: (JSONObject) -> Unit = {}) {
         val api = client ?: return
         if (mutable.value.writing) return
@@ -224,12 +224,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun dismissNotice() { mutable.update { it.copy(notice = null) } }
     fun dismissResult() { mutable.update { it.copy(actionResult = null) } }
-    fun actionSeed(endpoint: Endpoint, seed: JSONObject?): JSONObject? =
-        if (endpoint.path == "/api/organize/apply") organizePreview?.let { JSONObject(it.toString()).put("confirm", false) } ?: seed else seed
+    override fun actionSeed(endpoint: Endpoint, seed: JSONObject?): JSONObject? =
+        if (endpoint.path == ApiRoutes.ORGANIZE_APPLY) organizePreview?.let { JSONObject(it.toString()).put("confirm", false) } ?: seed else seed
     fun background() { polling?.cancel() }
     fun foreground() { if (client != null && mutable.value.payload != null) refresh() }
+    override fun reportError(text: String) = error(text)
     fun error(text: String) { mutable.update { it.copy(error = text) } }
-    fun toggleWall() { mutable.update { it.copy(wall = !it.wall) } }
+    override fun toggleWall() { mutable.update { it.copy(wall = !it.wall) } }
+    override fun updateTheme(theme: String) = preferences(theme = theme)
+    override fun updateBoost(boost: Float) = preferences(boost = boost)
     fun syncFixedSpeed(speed: Float) {
         if (mutable.value.fixedSpeed != speed) {
             mutable.update { it.copy(fixedSpeed = speed) }

@@ -9,11 +9,12 @@ At baseline (Round 0), the four packages formed a 3-way circular dependency (`ro
 - `player (video.peach.android.player)` -> `{root, data, ui}` (`PlaybackViewModel` depended on `PeachApplication`; `PlayerPanel.kt` imports `ui.*`; `TimelinePreview.kt` imports `LocalPeachImages`)
 - Intra-`data` cycle: `Protocol.kt (Labels)` <-> `Presentation.kt (Presentation)`
 
-Completed through Round 2:
-- Intra-`data` cycle eliminated (`Labels` -> `Presentation` one-way inside `Presentation.kt`).
-- `AppViewModel` and `PlaybackViewModel` decoupled from concrete `PeachApplication` via `data.AppContainer`.
-- `PeachClient` deepened with cancellable OkHttp + domain methods (`convertSubtitle`, `requestExternalPlaybackUrl`, `cancelStreamSession`); shallow `PeachTransport`/Retrofit removed.
-- `CatalogRepository` + `CatalogCacheStore` extracted from `AppViewModel`, `FilterDialog`, and `AddToPlaylistDialog`.
+Completed through Round 4 (Target Acyclic DAG Achieved):
+- `data` (`ApiRoutes`, `AppContainer`, `AppNavigation`, `AppState`, `Artwork`, `CatalogPaging`, `CatalogRepository`, `ContentFiles`, `JsonRecords`, `MediaErrors`, `PeachClient`, `Presentation`, `Protocol`, `Storage`): 0 imports of `ui`, `ui.common`, `player`, or `root`; 0 intra-package cycles (`Labels` -> `Presentation` one-way).
+- `ui.common` (`Components`, `ImageLoading`, `Theme`): depends only on `data`.
+- `player` (`GestureMachine`, `PlaybackGestureView`, `PlaybackPolicies`, `PlaybackViewModel`, `PlayerPanel`, `PlayerSheets`, `StreamResolver`, `SubtitleManager`, `TimelinePreview`, `WatchSessionTracker`): depends only on `data` and `ui.common`.
+- `ui` (`BusinessPanels`, `CatalogHeader`, `CatalogScreen`, `ConnectionScreen`, `CoverCrop`, `DetailScreen`, `Forms`, `Gallery`, `NavigationMenu`, `Sheets`): depends only on `data` and `ui.common` (plus `R`/`BuildConfig`), with 0 imports of `player` or root classes.
+- `root` (`PeachApplication`, `AppViewModel`, `MainActivity`): wires `data`, `ui`, `ui.common`, and `player` cleanly at the composition/lifecycle boundary.
 
 ### Target Layered DAG
 Strictly acyclic dependency hierarchy:

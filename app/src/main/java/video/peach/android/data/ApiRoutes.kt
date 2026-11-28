@@ -79,6 +79,7 @@ object ApiRoutes {
     const val PLAY = "/api/play"
     const val ACTIVITY = "/api/activity"
     const val TIMELINE = "/api/timeline"
+    const val STATS = "/api/stats"
 
     const val BATCH = "/api/batch"
     const val WATCH_LATER = "/api/watch-later"

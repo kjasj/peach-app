@@ -14,19 +14,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
-import video.peach.android.AppViewModel
 import video.peach.android.data.*
 import video.peach.android.ui.common.*
 
-@Composable fun TasksContent(payload: JSONObject, vm: AppViewModel, modifier: Modifier = Modifier) {
+@Composable fun TasksContent(payload: JSONObject, actions: AppActions, modifier: Modifier = Modifier) {
     val sections = listOf("running" to "正在进行", "skipped" to "未执行", "finished" to "最近完成", "runs" to "任务记录")
     LazyColumn(modifier, contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "management_shortcuts", contentType = "shortcuts") {
             Text("常用管理", style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { vm.navigate("/api/downloads") }) { Text("云下载") }
-                TextButton(onClick = { vm.navigate("/api/library-processing") }) { Text("资料入库") }
-                TextButton(onClick = { vm.navigate("/api/stats") }) { Text("馆藏统计") }
+                TextButton(onClick = { actions.openRoute(ApiRoutes.DOWNLOADS) }) { Text("云下载") }
+                TextButton(onClick = { actions.openRoute(ApiRoutes.LIBRARY_PROCESSING) }) { Text("资料入库") }
+                TextButton(onClick = { actions.openRoute(ApiRoutes.STATS) }) { Text("馆藏统计") }
             }
         }
         payload.text("message").takeIf(String::isNotBlank)?.let { message -> item(key = "tasks_message", contentType = "notice") { Notice(message) } }
@@ -39,13 +38,13 @@ import video.peach.android.ui.common.*
                     items = rows,
                     key = { row -> "task_${key}_${row.text("id", "run_id", "task_key", "started_at").ifBlank { row.hashCode().toString() }}" },
                     contentType = { "task_card" }
-                ) { row -> TaskCard(row, vm) }
+                ) { row -> TaskCard(row, actions) }
             }
         }
     }
 }
 
-@Composable private fun TaskCard(row: JSONObject, vm: AppViewModel) {
+@Composable private fun TaskCard(row: JSONObject, actions: AppActions) {
     var expanded by remember(row.text("id")) { mutableStateOf(false) }
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -61,12 +60,12 @@ import video.peach.android.ui.common.*
             row.text("error").takeIf(String::isNotBlank)?.let { Notice(it, true) }
             row.text("started_at").takeIf(String::isNotBlank)?.let { Text("开始时间：$it", style = MaterialTheme.typography.bodySmall) }
             TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起任务详情" else "查看任务详情") }
-            if (expanded) RecordView(row, vm.client)
+            if (expanded) RecordView(row, actions.client)
         }
     }
 }
 
-@Composable fun FollowSources(payload: JSONObject, vm: AppViewModel, modifier: Modifier = Modifier, selectRecord: (JSONObject) -> Unit) {
+@Composable fun FollowSources(payload: JSONObject, actions: AppActions, modifier: Modifier = Modifier, selectRecord: (JSONObject) -> Unit) {
     val rows = payload.optJSONArray("sources")?.objects().orEmpty()
     LazyColumn(modifier, contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "follow_sources_header", contentType = "header") { Text("关注来源与分组", style = MaterialTheme.typography.titleMedium) }
@@ -81,16 +80,16 @@ import video.peach.android.ui.common.*
                     Text(row.text("label", "source_label", "name").ifBlank { "关注来源" }, style = MaterialTheme.typography.titleMedium)
                     Text(row.text("provider_label", "provider"), style = MaterialTheme.typography.bodySmall)
                     Text(if (row.flag("enabled")) "正在关注" else "已暂停关注", color = MaterialTheme.colorScheme.primary)
-                    TextButton(onClick = { vm.navigate("/api/follow", mapOf("source" to row.text("id")), section = "follow") }) { Text("查看更新") }
+                    TextButton(onClick = { actions.openRoute(ApiRoutes.FOLLOW, mapOf("source" to row.text("id")), section = "follow") }) { Text("查看更新") }
                 }
             }
         }
     }
 }
 
-@Composable fun PlaylistsContent(payload: JSONObject, vm: AppViewModel, modifier: Modifier = Modifier) {
+@Composable fun PlaylistsContent(payload: JSONObject, actions: AppActions, modifier: Modifier = Modifier) {
     val rows = (payload.optJSONArray("playlists") ?: payload.optJSONArray("items") ?: payload.optJSONArray("rows"))?.objects().orEmpty()
-    val endpoint = vm.registry.postOrFallback(ApiRoutes.PLAYLIST, "播放列表管理", "library")
+    val endpoint = actions.registry.postOrFallback(ApiRoutes.PLAYLIST, "播放列表管理", "library")
     var createOpen by remember { mutableStateOf(false) }
     var createName by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<JSONObject?>(null) }
@@ -121,7 +120,7 @@ import video.peach.android.ui.common.*
             val pid = row.text("id")
             val count = row.optInt("count", row.optInt("items_count", row.optInt("n", 0)))
             OutlinedCard(
-                onClick = { if (pid.isNotBlank()) vm.navigate("/api/playlist", mapOf("id" to pid), section = "playlists") },
+                onClick = { if (pid.isNotBlank()) actions.openRoute(ApiRoutes.PLAYLIST, mapOf("id" to pid), section = "playlists") },
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -149,7 +148,7 @@ import video.peach.android.ui.common.*
                 Button(
                     onClick = {
                         val name = createName.trim()
-                        if (name.isNotEmpty()) vm.send(endpoint, JSONObject().put("action", "create").put("name", name)) { createOpen = false }
+                        if (name.isNotEmpty()) actions.sendAction(endpoint, JSONObject().put("action", "create").put("name", name)) { createOpen = false }
                     },
                     enabled = createName.isNotBlank()
                 ) { Text("创建") }
@@ -167,7 +166,7 @@ import video.peach.android.ui.common.*
                     onClick = {
                         val id = target.idOrNull() ?: return@Button
                         val name = renameText.trim()
-                        if (name.isNotEmpty()) vm.send(endpoint, JSONObject().put("action", "rename").put("id", id).put("name", name)) { renameTarget = null }
+                        if (name.isNotEmpty()) actions.sendAction(endpoint, JSONObject().put("action", "rename").put("id", id).put("name", name)) { renameTarget = null }
                     },
                     enabled = renameText.isNotBlank()
                 ) { Text("保存") }
@@ -183,7 +182,7 @@ import video.peach.android.ui.common.*
             confirmButton = {
                 Button(onClick = {
                     val id = target.idOrNull() ?: return@Button
-                    vm.send(endpoint, JSONObject().put("action", "delete").put("id", id)) { deleteTarget = null }
+                    actions.sendAction(endpoint, JSONObject().put("action", "delete").put("id", id)) { deleteTarget = null }
                 }) { Text("确认删除") }
             },
             dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } }
@@ -191,16 +190,16 @@ import video.peach.android.ui.common.*
     }
 }
 
-@Composable fun AddToPlaylistDialog(assetIds: List<Any>, client: PeachClient?, vm: AppViewModel, onClose: () -> Unit) {
+@Composable fun AddToPlaylistDialog(assetIds: List<Any>, client: PeachClient?, actions: AppActions, onClose: () -> Unit) {
     var playlists by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var newName by remember { mutableStateOf("") }
-    val endpoint = vm.registry.postOrFallback(ApiRoutes.PLAYLIST, "播放列表管理", "library")
+    val endpoint = actions.registry.postOrFallback(ApiRoutes.PLAYLIST, "播放列表管理", "library")
 
     LaunchedEffect(client) {
         if (client == null) { loading = false; return@LaunchedEffect }
-        runCatching { vm.loadPlaylists() }
+        runCatching { actions.loadPlaylists() }
             .onSuccess { playlists = it }
             .onFailure { error = it.localizedMessage ?: "加载播放列表失败" }
         loading = false
@@ -218,7 +217,7 @@ import video.peach.android.ui.common.*
                     if (pid != null) {
                         OutlinedButton(
                             onClick = {
-                                vm.send(endpoint, JSONObject().put("action", "add").put("id", pid).put("asset_ids", JSONArray(assetIds))) { onClose() }
+                                actions.sendAction(endpoint, JSONObject().put("action", "add").put("id", pid).put("asset_ids", JSONArray(assetIds))) { onClose() }
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -236,7 +235,7 @@ import video.peach.android.ui.common.*
                 onClick = {
                     val name = newName.trim()
                     if (name.isNotEmpty()) {
-                        vm.send(endpoint, JSONObject().put("action", "create").put("name", name).put("asset_ids", JSONArray(assetIds))) { onClose() }
+                        actions.sendAction(endpoint, JSONObject().put("action", "create").put("name", name).put("asset_ids", JSONArray(assetIds))) { onClose() }
                     }
                 },
                 enabled = newName.isNotBlank()
@@ -246,10 +245,10 @@ import video.peach.android.ui.common.*
     )
 }
 
-@Composable fun DownloadsContent(payload: JSONObject, vm: AppViewModel, modifier: Modifier = Modifier, onNewDownload: () -> Unit) {
+@Composable fun DownloadsContent(payload: JSONObject, actions: AppActions, modifier: Modifier = Modifier, onNewDownload: () -> Unit) {
     val rows = (payload.optJSONArray("downloads") ?: payload.optJSONArray("items") ?: payload.optJSONArray("rows"))?.objects().orEmpty()
-    val cancelEndpoint = vm.registry.postOrFallback(ApiRoutes.DOWNLOADS_CANCEL, "取消下载", "manage")
-    val postprocessEndpoint = vm.registry.postOrFallback(ApiRoutes.DOWNLOADS_POSTPROCESS, "重新后处理", "manage")
+    val cancelEndpoint = actions.registry.postOrFallback(ApiRoutes.DOWNLOADS_CANCEL, "取消下载", "manage")
+    val postprocessEndpoint = actions.registry.postOrFallback(ApiRoutes.DOWNLOADS_POSTPROCESS, "重新后处理", "manage")
 
     LazyColumn(modifier, contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "downloads_toolbar", contentType = "toolbar") {
@@ -293,12 +292,12 @@ import video.peach.android.ui.common.*
                     row.text("error").takeIf(String::isNotBlank)?.let { Notice(it, true) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (did != null) {
-                            OutlinedButton(onClick = { vm.send(cancelEndpoint, JSONObject().put("id", did)) }) { Text("取消") }
-                            OutlinedButton(onClick = { vm.send(postprocessEndpoint, JSONObject().put("id", did)) }) { Text("后处理") }
+                            OutlinedButton(onClick = { actions.sendAction(cancelEndpoint, JSONObject().put("id", did)) }) { Text("取消") }
+                            OutlinedButton(onClick = { actions.sendAction(postprocessEndpoint, JSONObject().put("id", did)) }) { Text("后处理") }
                         }
                         TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起详情" else "查看详情") }
                     }
-                    if (expanded) RecordView(row, vm.client)
+                    if (expanded) RecordView(row, actions.client)
                 }
             }
         }

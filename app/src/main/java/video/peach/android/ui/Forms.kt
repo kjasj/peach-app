@@ -20,7 +20,6 @@ import video.peach.android.data.*
 @Composable fun ActionDialog(endpoint: Endpoint, seed: JSONObject?, busy: Boolean, error: String?, onClose: () -> Unit, credentialGuides: Map<String, List<String>> = emptyMap(), onSubmit: (JSONObject) -> Unit) {
     val body = remember(endpoint, seed) { mutableStateMapOf<String, Any>() }
     var confirm by remember(endpoint) { mutableStateOf(false) }
-    var invalid by remember { mutableStateOf<String?>(null) }
     val fields = remember(endpoint) { endpoint.fields.distinctBy { it.key }.sortedBy { when(it.key) { "action" -> 0; "id", "ids" -> 1; else -> 2 } } }
     LaunchedEffect(endpoint, seed) {
         for (field in fields) {
@@ -36,7 +35,6 @@ import video.peach.android.data.*
         }
     }
     fun submit() {
-        invalid = null
         val result = JSONObject()
         body.forEach { (key, value) -> result.put(key, value) }
         onSubmit(result)
@@ -64,7 +62,6 @@ import video.peach.android.data.*
                     }
                 } else NativeField(field.key, body[field.key] ?: when(field.type) { "boolean" -> false; "array" -> JSONArray(); "object" -> JSONObject(); else -> "" }, field.type) { value -> body[field.key] = value }
             }
-            if (invalid != null) Text(invalid!!, color = MaterialTheme.colorScheme.error)
             if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
         }
     }, confirmButton = { Button(onClick = { if (endpoint.destructive || body["action"] in listOf("delete", "remove", "dispose", "apply") || body["operation"] in listOf("delete", "dispose", "clear")) confirm = true else submit() }, enabled = !busy) { Text(if (busy) "正在提交…" else "确认提交") } }, dismissButton = { TextButton(onClick = onClose, enabled = !busy) { Text("取消") } })
